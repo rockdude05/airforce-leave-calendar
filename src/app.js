@@ -774,7 +774,7 @@ async function readBackupFile(file) {
   return parseBackup(await file.text());
 }
 
-async function importFile(file, { current = state, recovering = false } = {}) {
+async function importFile(file, { current: given, recovering = false } = {}) {
   const r = await readBackupFile(file);
   if (!r.ok) {
     importIssues = r.issues.filter((i) => i.severity === 'error');
@@ -783,8 +783,10 @@ async function importFile(file, { current = state, recovering = false } = {}) {
     return;
   }
   importIssues = [];
-  // 확인 화면은 지금 기록을 보여 주고 덮어써도 되는지 묻는다. 그 사이 다른 창이 기록을 바꿨다면
-  // (reloadFromStorage가 lastRaw를 새 값으로 바꾼다) 사용자가 본 적 없는 기록을 지우지 않도록 멈춘다.
+  // 확인 화면은 지금 기록을 보여 주고 덮어써도 되는지 묻는다. 보여 주는 기록·'지금 기록 백업 받기'·충돌 검사 기준을
+  // 모두 파일을 다 읽은 지금 시점으로 맞춘다(파일을 읽는 사이 다른 창이 바꾼 기록이 빠지지 않게).
+  // 확인 화면을 연 뒤 다른 창이 기록을 바꾸면(reloadFromStorage가 lastRaw를 바꾼다) 사용자가 본 적 없는 기록을 지우지 않도록 멈춘다.
+  const current = given === undefined ? state : given;
   const shownRaw = lastRaw;
   openSheet((root) => renderRestoreConfirm(root, {
     current: current ?? createEmptyState(today), incoming: r.state, fromVersion: r.fromVersion, issues: r.issues, exportedAt: r.exportedAt,
