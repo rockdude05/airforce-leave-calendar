@@ -1,4 +1,4 @@
-import { compareDates, inclusiveDays, withinRange } from './dates.js';
+import { compareDates, inclusiveDays, isDateOnly, withinRange } from './dates.js';
 import { VISIT_PRINCIPLE_LIMIT } from './model.js';
 
 /** 배정 가능 기간: 시작 = max(balanceAsOf, availableFrom), 끝 = expiresOn(없으면 null) */
@@ -72,6 +72,30 @@ export function calculateBalances(state, today) {
     if (status === 'active') availableTodayAfterPlans += afterPlans;
   }
   return { byGrant, availableTodayAfterPlans, ledgerRemaining, ledgerAfterPlans, visits: visitCounts(state) };
+}
+
+/**
+ * 이 일정이 어느 휴가에서 며칠을 빼는지와, 일정을 (같은 id 자리에) 넣었을 때 그 휴가에 남는 일수.
+ * 날짜가 덜 입력됐거나 휴가를 고르지 않은 구간은 건너뛴다. 취소 일정은 빼지 않으므로 빈 배열.
+ * @returns {{grantId:string,label:string,days:number,remaining:number,afterPlans:number}[]}
+ */
+export function tripGrantUsage(state, trip, today, replaceId = trip.id) {
+  if (!isActiveTrip(trip)) return [];
+  const segments = trip.segments.filter((s) => s.kind === 'leave' && s.grantId
+    && isDateOnly(s.start) && isDateOnly(s.end) && compareDates(s.end, s.start) >= 0);
+  const candidate = { ...trip, segments };
+  const next = { ...state, trips: [...state.trips.filter((t) => t.id !== replaceId), candidate] };
+  const byGrant = calculateBalances(next, today).byGrant;
+  /** @type {Map<string, number>} */
+  const days = new Map();
+  for (const s of segments) days.set(s.grantId, (days.get(s.grantId) ?? 0) + inclusiveDays(s.start, s.end));
+  return [...days].filter(([id]) => byGrant[id]).map(([grantId, n]) => ({
+    grantId,
+    label: state.grants.find((g) => g.id === grantId).label,
+    days: n,
+    remaining: byGrant[grantId].remaining,
+    afterPlans: byGrant[grantId].afterPlans,
+  }));
 }
 
 /** 날짜가 지급 건 배정 가능 기간 안인지 */

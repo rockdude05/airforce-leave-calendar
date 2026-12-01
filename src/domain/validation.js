@@ -155,6 +155,39 @@ export const TRANSPORT_RULE_TEXT = {
   unconfirmed: '후급 가능 여부: 정기휴가 없이 쓰는 출타라 후급이 나올 수 있습니다. 부대에 확인한 뒤 직접 기록해 주세요.',
 };
 
+/** 제목에 흔히 쓰는 휴가 종류 이름 → 그 종류의 휴가인지 판단 */
+const TITLE_GRANT_WORDS = [
+  ['포상', '이', (g) => g.kind === 'reward'],
+  ['위로', '가', (g) => g.kind === 'consolation'],
+  ['보상', '이', (g) => g.kind === 'compensation'],
+  ['청원', '이', (g) => g.kind === 'petition'],
+  ['정기', '가', (g) => g.kind.startsWith('regular')],
+];
+
+/**
+ * 제목은 '포상휴가'인데 실제로는 다른 휴가에서 빠지는 일정 (2026-12-01 사용자 신고: 포상휴가를 사용완료했는데
+ * 보유 포상 휴가가 줄지 않음 — 새 일정은 만료가 빠른 휴가를 자동으로 고르므로 제목과 다른 휴가가 선택될 수 있다).
+ * 제목은 자유 입력이라 막지 않고 확인을 받는다.
+ * @returns {Issue|null}
+ */
+export function titleGrantMismatch(state, t) {
+  if (!isActiveTrip(t) || typeof t.title !== 'string') return null;
+  const used = t.segments.filter((s) => s.kind === 'leave')
+    .map((s) => state.grants.find((g) => g.id === s.grantId)).filter(Boolean);
+  if (!used.length) return null;
+  for (const [word, josa, isKind] of TITLE_GRANT_WORDS) {
+    if (!t.title.includes(word)) continue;
+    const matches = (g) => isKind(g) || g.label.includes(word);
+    if (used.some(matches)) return null;
+    const names = [...new Set(used.map((g) => g.label))].join(', ');
+    const owned = state.grants.some(matches);
+    return issue('warning', 'TITLE_GRANT_MISMATCH', owned
+      ? `제목에 '${word}'${josa} 있지만 이 일정은 '${names}'에서 빠집니다. ${word}휴가를 쓰려면 '사용할 휴가'에서 ${word} 휴가를 고르세요.`
+      : `제목에 '${word}'${josa} 있지만 보유 휴가에 ${word} 휴가가 없어 '${names}'에서 빠집니다. ${word}휴가를 받았다면 내 휴가 화면에서 먼저 추가한 뒤 고르세요.`);
+  }
+  return null;
+}
+
 /** 후급·결합 등 안내 */
 function tripInfos(state, t) {
   const out = [];
@@ -230,6 +263,8 @@ export function validateTrip(state, candidate, replaceId = null) {
     const next = { ...state, trips: [...others, candidate] };
     const touched = new Set(candidate.segments.filter((s) => s.kind === 'leave').map((s) => s.grantId));
     out.push(...dedupe(grantAllocationIssues(next, touched)));
+    const mismatch = titleGrantMismatch(state, candidate);
+    if (mismatch) out.push(mismatch);
 
     const visits = candidate.segments.filter((s) => s.kind === 'visit');
     if (visits.length) {

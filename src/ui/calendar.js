@@ -253,7 +253,7 @@ export function tripCard(t, grantById, onOpenTrip, today, onOpenPlan = null) {
         h('strong', { class: 'trip-card__title' }, t.title),
         h('span', { class: `chip chip--${t.status}` }, TRIP_STATUS_LABELS[t.status])),
       h('span', { class: 'trip-card__dates' }, formatRange(start, end)),
-      h('span', { class: 'trip-card__parts' }, parts.join(' + '), leaveDays ? ` · 휴가 ${leaveDays}일 차감` : ''),
+      h('span', { class: 'trip-card__parts' }, parts.join(' + '), leaveDays ? (t.status === 'cancelled' ? ' · 취소되어 차감 안 함' : ` · 휴가 ${leaveDays}일 차감`) : ''),
       t.status !== 'cancelled' ? h('span', { class: 'trip-card__preparation small', 'data-testid': 'trip-preparation-summary' },
         window ? h('span', null, `신청 기간: ${APPLICATION_PHASE_TEXT[window.phase]}`) : null,
         h('span', null, `출타 준비 ${count}/${items.length}`)) : null),

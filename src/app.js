@@ -1,7 +1,7 @@
 // 컨트롤러: 모든 변경 후보를 검증하고, 저장에 성공한 뒤에만 화면 상태를 바꾼다.
 import { seoulToday } from './domain/dates.js';
 import { createEmptyState, STORAGE_KEY, RULE_VERSION, newId } from './domain/model.js';
-import { calculateBalances } from './domain/balances.js';
+import { calculateBalances, tripGrantUsage } from './domain/balances.js';
 import { validateTrip, validateGrantChange, validateGrantDelete, validateSettings } from './domain/validation.js';
 import { convertMerit } from './domain/merit.js';
 import { planPromotionGrants, promotionEntryAfterEdit, promotionGrantsAfterDelete, entryForGrant } from './domain/promotion.js';
@@ -580,9 +580,14 @@ function saveTrip(candidate, replaceId, { confirmed }) {
   }
   const trips = replaceId ? state.trips.map((t) => (t.id === replaceId ? candidate : t)) : [...state.trips, candidate];
   const before = replaceId ? state.trips.find((t) => t.id === replaceId) : null;
-  const msg = !before ? '일정을 저장했습니다.'
+  const base = !before ? '일정을 저장했습니다.'
     : before.status !== candidate.status ? { completed: '사용완료로 표시했습니다.', cancelled: '일정을 취소했습니다.', planned: '계획으로 되돌렸습니다.' }[candidate.status]
       : '변경을 저장했습니다.';
+  // 어느 휴가에서 빠졌는지 함께 알린다 — 사용완료는 계획 후 잔여를 다시 줄이지 않으므로 '사용'으로 옮겨졌다는 것을 보여 준다
+  const usage = tripGrantUsage(state, candidate, today, replaceId);
+  const detail = usage.map((u) => (candidate.status === 'completed'
+    ? `${u.label} ${u.days}일 사용 (남은 ${u.remaining}일)` : `${u.label} ${u.days}일 계획 (계획 후 ${u.afterPlans}일)`)).join(', ');
+  const msg = detail ? `${base} ${detail}` : base;
   const r = commit({ ...state, trips }, msg);
   if (r.ok) {
     closeSheet({ force: true });
@@ -778,10 +783,16 @@ async function importFile(file, { current = state, recovering = false } = {}) {
     return;
   }
   importIssues = [];
+  // 확인 화면은 지금 기록을 보여 주고 덮어써도 되는지 묻는다. 그 사이 다른 창이 기록을 바꿨다면
+  // (reloadFromStorage가 lastRaw를 새 값으로 바꾼다) 사용자가 본 적 없는 기록을 지우지 않도록 멈춘다.
+  const shownRaw = lastRaw;
   openSheet((root) => renderRestoreConfirm(root, {
     current: current ?? createEmptyState(today), incoming: r.state, fromVersion: r.fromVersion, issues: r.issues, exportedAt: r.exportedAt,
     onBackupCurrent: () => (current ? exportBackup(current) : toast('지금 기록을 읽을 수 없어 위 원본 파일 받기를 사용하세요.', { error: true })),
     onConfirm: () => {
+      if (lastRaw !== shownRaw) {
+        return { ok: false, error: '확인 화면을 연 뒤 다른 창에서 기록이 바뀌었습니다. 닫고 백업 파일을 다시 골라 바뀐 기록과 비교해 주세요.' };
+      }
       const saved = commit(r.state, '백업에서 복원했습니다.');
       if (saved.ok) { closeSheet({ force: true }); tabs.hidden = false; }
       return saved;

@@ -7,6 +7,8 @@ import { addDays, addMonthsClamped, compareDates, inclusiveDays, isDateOnly, wee
 export const PERFORMANCE_DAYS = Object.freeze({ 6: 3, 8: 4, 12: 6 });
 
 const OVERRIDE_KEYS = ['graduation', 'privateFirst', 'corporal', 'sergeant', 'discharge'];
+const ENLIST_MIN = '1950-01-01';
+const ENLIST_MAX = '2150-12-31';
 const SERVICE_KEYS = ['enlistDate', 'performanceCycleWeeks', 'overrides', 'lastPerformanceDays'];
 
 /** @returns {Issue} */
@@ -145,6 +147,9 @@ export function validateService(service) {
 
   if (!isDateOnly(service.enlistDate)) {
     out.push(err('SERVICE_ENLIST_DATE', '입대일을 올바른 날짜로 입력해 주세요.', 'enlistDate'));
+  } else if (service.enlistDate < ENLIST_MIN || service.enlistDate > ENLIST_MAX) {
+    // 진급일·전역일 계산이 0001~9999년 밖으로 나가 예외로 앱·백업 읽기가 멈추지 않도록 범위를 둔다
+    out.push(err('SERVICE_ENLIST_DATE', '입대일을 다시 확인해 주세요 (1950~2150년 사이).', 'enlistDate'));
   }
 
   if (![6, 8, 12].includes(service.performanceCycleWeeks)) {
@@ -178,7 +183,13 @@ export function validateService(service) {
 
   if (out.length > 0 || !overridesValid) return out;
 
-  const schedule = computeSchedule(service, service.enlistDate);
+  let schedule;
+  try {
+    schedule = computeSchedule(service, service.enlistDate);
+  } catch {
+    // 직접 수정한 날짜가 지나치게 멀면 계산 중 날짜 범위를 벗어난다 — 예외 대신 입력 오류로 돌려준다
+    return [err('SERVICE_ORDER', '복무 날짜를 계산할 수 없습니다. 직접 수정한 날짜를 다시 확인해 주세요.', 'overrides')];
+  }
   if (compareDates(schedule.graduation, service.enlistDate) <= 0) {
     out.push(err('SERVICE_ORDER', '수료일은 입대일보다 늦어야 합니다.', 'graduation'));
   }

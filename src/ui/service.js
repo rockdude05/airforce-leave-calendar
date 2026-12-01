@@ -64,6 +64,8 @@ function previewSchedule(draft, today) {
  */
 export function renderServiceForm(root, { service, today, onSave, onClose, previewAutoGrants = () => null }) {
   const draft = service ? structuredClone(service) : emptyService();
+  // 예전 백업처럼 직접 수정 날짜 칸이 빠져 있으면 '수정 안 함'(null)으로 채운다 — 빠진 칸 때문에 날짜 목록이 사라지지 않게
+  draft.overrides = { ...emptyService().overrides, ...(draft.overrides ?? {}) };
   const pristine = JSON.stringify(draft);
   /** 직접 수정 입력칸을 연 날짜 */
   const editing = new Set(DATE_KEYS.filter((k) => draft.overrides[k] !== null));

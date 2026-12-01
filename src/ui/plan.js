@@ -165,7 +165,9 @@ export function renderPlanSheet(root, opts) {
       if (time.value && !isPlanTime(time.value)) { error.textContent = '시간을 다시 골라 주세요.'; error.hidden = false; return; }
       if (item) {
         Object.assign(item, { text: value, place: place.value.trim(), time: time.value || null, date: date.value || null });
-        close();
+        // 날짜를 옮겼을 수 있으므로 위 통계(계획한 날)와 날짜 이동 단추도 다시 그린다
+        editing = null; composerHasChanges = () => false;
+        renderAll({ keepInfo: true });
       } else {
         if (draft.items.length >= PLAN_LIMITS.items) { error.textContent = `할 일은 ${PLAN_LIMITS.items}개까지 적을 수 있습니다.`; error.hidden = false; return; }
         draft.items.push({ id: newId('p'), date: editing.date, time: time.value || null, text: value, place: place.value.trim(), done: false });

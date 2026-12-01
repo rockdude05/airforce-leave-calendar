@@ -2,7 +2,7 @@ import { h, fill, add, formatDate, issueList, shortDate } from './dom.js';
 import { addDays, inclusiveDays, isDateOnly, compareDates, seoulToday } from '../domain/dates.js';
 import { SEGMENT_KIND_LABELS, TRIP_STATUS_LABELS, emptyTransport, newId } from '../domain/model.js';
 import { validateTrip, LIMITS, transportRule, TRANSPORT_RULE_TEXT } from '../domain/validation.js';
-import { calculateBalances, inGrantWindow } from '../domain/balances.js';
+import { calculateBalances, inGrantWindow, tripGrantUsage } from '../domain/balances.js';
 import { preparationContext, normalizePreparation } from '../domain/preparation.js';
 import { createPreparationPanel } from './preparation.js';
 import { planLabel, planSummaryText } from './plan.js';
@@ -36,6 +36,7 @@ export function renderTripEditor(root, opts) {
   const titleId = 'trip-editor-title';
   const form = h('form', { class: 'sheet__body', novalidate: true, 'aria-labelledby': titleId });
   const segBox = h('div', { class: 'segments' });
+  const chainBox = h('div', { class: 'segments__chain' });
   const summaryBox = h('div', { class: 'trip-summary', 'aria-live': 'polite' });
   const issueBox = h('div', { class: 'issue-box' });
   const transportBox = h('div');
@@ -47,7 +48,8 @@ export function renderTripEditor(root, opts) {
   });
   function syncPreparation() {
     const basis = preparationContext(draft.segments)?.basis;
-    const reset = Boolean(basis && preparationBasis && basis !== preparationBasis);
+    // 비울 체크가 없으면 '체크를 비웠습니다' 안내도 띄우지 않는다
+    const reset = Boolean(basis && preparationBasis && basis !== preparationBasis && draft.preparation.length);
     if (reset) draft.preparation = [];
     if (basis) preparationBasis = basis;
     preparation.refresh({ resetNotice: reset });
@@ -58,6 +60,21 @@ export function renderTripEditor(root, opts) {
   function balancesExcludingSelf() {
     const others = { ...state, trips: state.trips.filter((t) => t.id !== original?.id) };
     return calculateBalances(others, today).byGrant;
+  }
+
+  /** 구간별로 마지막에 고른 휴가. 종류를 휴가 → 다른 종류 → 휴가로 바꿔도 고른 휴가를 되살린다(저장되는 값은 아님). */
+  const grantMemory = new Map();
+  /**
+   * 이 구간에 제안할 휴가. 저장된 이 일정 대신 지금 편집 중인 다른 구간을 반영해 남은 일수를 센다
+   * (이전에는 편집 중인 일정의 원래 배정까지 세어, 다 쓴 것으로 보고 다른 휴가를 골랐다).
+   * 날짜가 아직 비어 있으면 고르지 않는다.
+   */
+  function suggestGrant(seg, avoid = null) {
+    if (!isDateOnly(seg.start)) return null;
+    const rest = draft.segments.filter((x) => x !== seg && x.kind === 'leave' && x.grantId
+      && isDateOnly(x.start) && isDateOnly(x.end) && compareDates(x.end, x.start) >= 0);
+    const others = { ...state, trips: [...state.trips.filter((t) => t.id !== original?.id), { ...draft, status: 'planned', segments: rest }] };
+    return pickGrant(others, seg.start, avoid);
   }
 
   /** 휴가 선택지: 오늘이 아니라 이 구간 날짜 기준으로 쓸 수 있는지·이유를 보여 준다 */
@@ -94,12 +111,13 @@ export function renderTripEditor(root, opts) {
       const days = isDateOnly(s.start) && isDateOnly(s.end) && compareDates(s.end, s.start) >= 0 ? inclusiveDays(s.start, s.end) : null;
       const fid = (k) => `seg-${s.id}-${k}`;
       return h('fieldset', { class: `segment segment--${s.kind}`, 'data-seg': s.id },
-        h('legend', null, `구간 ${idx + 1}`, days ? h('span', { class: 'segment__days' }, ` · ${days}일`) : null),
+        h('legend', null, `구간 ${idx + 1}`, h('span', { class: 'segment__days' }, days ? ` · ${days}일` : '')),
         h('div', { class: 'field' },
           h('label', { for: fid('kind') }, '종류'),
           h('select', { id: fid('kind'), 'data-focus': `${s.id}-kind`, onChange: (e) => {
+            if (s.grantId) grantMemory.set(s.id, s.grantId);
             s.kind = e.target.value;
-            if (s.kind === 'leave') s.grantId = s.grantId ?? defaultGrantId(state, s.start);
+            if (s.kind === 'leave') s.grantId = s.grantId ?? grantMemory.get(s.id) ?? suggestGrant(s);
             else s.grantId = null;
             if (s.kind === 'visit' || s.kind === 'outing') s.end = s.start;
             renderSegments(`${s.id}-kind`);
@@ -132,23 +150,46 @@ export function renderTripEditor(root, opts) {
           : h('p', { class: 'segment__note' }, s.kind === 'performance' ? '성과제외박은 휴가 일수를 차감하지 않고 기록만 합니다.' : `${SEGMENT_KIND_LABELS[s.kind]}은 하루 단위 단독 일정입니다. 휴가 일수를 차감하지 않습니다.`),
         draft.segments.length > 1
           ? h('button', { type: 'button', class: 'btn btn--small btn--quiet', onClick: () => {
+            grantMemory.delete(s.id);
             draft.segments.splice(idx, 1);
             renderSegments();
             update();
           } }, `구간 ${idx + 1} 빼기`)
           : null);
     });
-    const last = draft.segments.at(-1);
-    const canChain = last && isDateOnly(last.end) && !draft.segments.some((s) => s.kind === 'visit' || s.kind === 'outing');
-    fill(segBox, ...rows,
-      canChain ? h('button', { type: 'button', class: 'btn btn--ghost btn--block', 'data-testid': 'chain-segment', onClick: () => {
-        const start = addDays(last.end, 1);
-        const seg = { id: newId('s'), kind: 'leave', start, end: start, grantId: otherGrantId(state, start, last.grantId) };
-        draft.segments.push(seg);
-        renderSegments(`${seg.id}-kind`);
-        update();
-      } }, `${formatDate(addDays(last.end, 1))}부터 이어서 구간 추가`) : null);
+    fill(segBox, ...rows, chainBox);
+    renderChain();
     if (focusKey) form.querySelector(`[data-focus="${CSS.escape(focusKey)}"]`)?.focus();
+  }
+
+  /** 마지막 구간 끝날 다음 날부터 잇는 단추. 날짜를 바꿀 때마다 다시 그린다(이전에는 처음 날짜로 남았다). */
+  function renderChain() {
+    const last = draft.segments.at(-1);
+    const canChain = last && isDateOnly(last.start) && isDateOnly(last.end) && compareDates(last.end, last.start) >= 0
+      && !draft.segments.some((s) => s.kind === 'visit' || s.kind === 'outing');
+    if (!canChain) { chainBox.replaceChildren(); return; }
+    const start = addDays(last.end, 1);
+    fill(chainBox, h('button', { type: 'button', class: 'btn btn--ghost btn--block', 'data-testid': 'chain-segment', onClick: () => {
+      const tail = draft.segments.at(-1);
+      if (!tail || !isDateOnly(tail.end)) { renderChain(); return; }
+      const from = addDays(tail.end, 1);
+      const seg = { id: newId('s'), kind: 'leave', start: from, end: from, grantId: null };
+      seg.grantId = suggestGrant(seg, tail.grantId);
+      draft.segments.push(seg);
+      renderSegments(`${seg.id}-kind`);
+      update();
+    } }, `${formatDate(start)}부터 이어서 구간 추가`));
+  }
+
+  /** 날짜 입력은 입력 칸을 다시 만들지 않고(포커스 유지) 구간 일수와 잇기 단추만 고친다. */
+  function refreshSegmentMeta() {
+    for (const s of draft.segments) {
+      const el = segBox.querySelector(`[data-seg="${CSS.escape(s.id)}"] .segment__days`);
+      if (!el) continue;
+      const ok = isDateOnly(s.start) && isDateOnly(s.end) && compareDates(s.end, s.start) >= 0;
+      el.textContent = ok ? ` · ${inclusiveDays(s.start, s.end)}일` : '';
+    }
+    renderChain();
   }
 
   function renderTransport() {
@@ -197,12 +238,18 @@ export function renderTripEditor(root, opts) {
       draft.transport.assessment = 'unknown';
       lastTransportVisible = null; // 후급 영역을 다시 그린다
     }
+    refreshSegmentMeta();
     const leaveDays = draft.segments
       .filter((s) => s.kind === 'leave' && isDateOnly(s.start) && isDateOnly(s.end) && compareDates(s.end, s.start) >= 0)
       .reduce((n, s) => n + inclusiveDays(s.start, s.end), 0);
-    fill(summaryBox, 
+    // 어느 휴가에서 며칠 빠지는지 이름으로 보여 준다 — 제목만 '포상휴가'로 쓰고 다른 휴가가 선택된 채 저장되는 일을 막는다
+    const usage = tripGrantUsage(state, draft, today, original?.id ?? null);
+    fill(summaryBox,
       h('span', null, '휴가 차감'), h('strong', { 'data-testid': 'trip-leave-days' }, `${leaveDays}일`),
-      h('span', { class: 'muted small' }, draft.status === 'planned' ? '계획으로 저장하면 계획 후 잔여에서 빠집니다.' : draft.status === 'completed' ? '사용완료로 저장하면 사용 후 잔여에서 빠집니다.' : '취소된 일정은 차감하지 않습니다.'));
+      usage.length ? h('ul', { class: 'trip-summary__grants small', 'data-testid': 'trip-grant-usage' },
+        usage.map((u) => h('li', null, h('b', null, `${u.label} ${u.days}일`),
+          draft.status === 'completed' ? ` → 사용 후 ${u.remaining}일 남음` : ` → 계획 후 ${u.afterPlans}일 남음`))) : null,
+      h('span', { class: 'muted small' }, draft.status === 'planned' ? '계획으로 저장하면 그 휴가의 계획 후 잔여에서 빠집니다. 다녀온 뒤 사용완료로 바꾸면 같은 일수가 계획에서 사용으로 옮겨집니다.' : draft.status === 'completed' ? '사용완료로 저장하면 그 휴가의 사용 후 잔여에서 빠집니다.' : '취소된 일정은 차감하지 않습니다.'));
     const issues = quickIssues ?? currentIssues();
     const warnings = issues.filter((i) => i.severity === 'warning');
     if (!warnings.length) confirmWarnings = false;
@@ -306,18 +353,16 @@ function sortForDate(grants, date) {
   return [...grants].sort((a, b) => usable(a) - usable(b) || (a.expiresOn ?? '9999').localeCompare(b.expiresOn ?? '9999'));
 }
 
-/** 출타 날짜 기준으로 쓸 수 있고 남은 휴가 중 만료가 가장 빠른 것을 제안 */
-function defaultGrantId(state, date) {
+/**
+ * 출타 날짜 기준으로 쓸 수 있고 남은 휴가 중 만료가 가장 빠른 것을 제안. avoid가 있으면(이어 붙이는 구간)
+ * 앞 구간과 다른 휴가를 우선하되, 없으면 앞 구간 휴가라도 그 날짜에 쓸 수 있고 남았을 때만 고른다.
+ * 쓸 수 있는 휴가가 없거나 날짜가 비어 있으면 고르지 않는다(null → '휴가 선택').
+ */
+function pickGrant(state, date, avoid = null) {
+  if (!isDateOnly(date)) return null;
   const byGrant = calculateBalances(state, date).byGrant;
   const usable = sortForDate(state.grants, date).filter((g) => inGrantWindow(g, date, date) && byGrant[g.id].afterPlans > 0);
-  return usable[0]?.id ?? null;
-}
-
-/** 이어 붙이는 구간: 앞 구간과 다른 휴가 중 그 날짜에 쓸 수 있는 것을 우선 */
-function otherGrantId(state, date, current) {
-  const byGrant = calculateBalances(state, date).byGrant;
-  const other = sortForDate(state.grants, date).find((g) => g.id !== current && inGrantWindow(g, date, date) && byGrant[g.id].afterPlans > 0);
-  return other?.id ?? current ?? defaultGrantId(state, date);
+  return (usable.find((g) => g.id !== avoid) ?? usable[0])?.id ?? null;
 }
 
 function newTrip(state, today, start) {
@@ -325,7 +370,7 @@ function newTrip(state, today, start) {
     id: newId('t'),
     title: '',
     status: 'planned',
-    segments: [{ id: newId('s'), kind: 'leave', start, end: start, grantId: defaultGrantId(state, start) }],
+    segments: [{ id: newId('s'), kind: 'leave', start, end: start, grantId: pickGrant(state, start) }],
     transport: emptyTransport(),
     shareConfirmed: false,
     preparation: [],
