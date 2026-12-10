@@ -7,7 +7,7 @@ import { meritPreview } from '../domain/merit.js';
 import { tripCard } from './calendar.js';
 import { serviceCard, missingPromotionGrants, promoButtons } from './service.js';
 
-const STATUS_LABEL = { active: '사용 가능', pending: '개시 전', expired: '만료' };
+const STATUS_LABEL = { active: '사용 가능', pending: '개시 전', expired: '만료', completed: '사용 완료' };
 
 /**
  * 내 휴가 화면
@@ -40,11 +40,13 @@ export function renderGrants(root, { state, balances, today, schedule = null, on
   const list = state.grants.length
     ? h('ul', { class: 'grant-list' }, sorted.map((g) => {
       const b = balances.byGrant[g.id];
+      // 배정 가능 기간과 실제 소진 여부는 별개다. 계산 상태는 유지하고 표시만 구분한다.
+      const displayStatus = b.remaining <= 0 ? 'completed' : b.status; // 초과 사용(음수)도 다 쓴 것
       return h('li', null, h('button', { type: 'button', class: `grant grant--${b.status}`, onClick: () => onEditGrant(g.id) },
         h('span', { class: 'grant__top' },
           h('strong', { class: 'grant__label' }, g.label),
           h('span', { class: 'grant__chips' }, linked.has(g.id) ? h('span', { class: 'chip chip--auto' }, '진급일 연동') : null,
-            expiryChip(b, today), h('span', { class: `chip chip--${b.status}` }, STATUS_LABEL[b.status]))),
+            expiryChip(b, today), h('span', { class: `chip chip--${displayStatus}` }, STATUS_LABEL[displayStatus]))),
         h('span', { class: 'grant__kind muted small' }, g.label === GRANT_KIND_LABELS[g.kind] ? '' : `${GRANT_KIND_LABELS[g.kind]} · `, windowText(b, today)),
         h('span', { class: 'grant__nums' },
           num('등록', g.amount), num('사용', b.used), num('사용 후', b.remaining), num('계획', b.planned), num('계획 후', b.afterPlans, true))));

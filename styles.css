@@ -375,6 +375,8 @@ div.pass__main { cursor: default; }
 .chip--active { color: #0F5132; }
 .chip--pending { color: var(--warn-ink); background: var(--warn-bg); border-color: transparent; }
 .chip--expired { color: var(--slate); background: #ECEFF3; border-color: transparent; }
+/* 내 휴가 카드의 '사용 완료'(다 쓴 휴가)만 회색 — 달력 일정 카드의 '사용완료'(남색 채움)와 클래스를 같이 쓰므로 범위를 한정한다 */
+.grant .chip--completed { color: var(--slate); background: #ECEFF3; border-color: transparent; }
 
 .day-detail { margin-top: 20px; }
 
