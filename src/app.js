@@ -1,6 +1,6 @@
 // 컨트롤러: 모든 변경 후보를 검증하고, 저장에 성공한 뒤에만 화면 상태를 바꾼다.
 import { seoulToday } from './domain/dates.js';
-import { createEmptyState, STORAGE_KEY, RULE_VERSION, newId } from './domain/model.js';
+import { createEmptyState, STORAGE_KEY, RULE_VERSION, newId, MERIT_POINTS_MAX } from './domain/model.js';
 import { calculateBalances, tripGrantUsage } from './domain/balances.js';
 import { validateTrip, validateGrantChange, validateGrantDelete, validateSettings } from './domain/validation.js';
 import { convertMerit } from './domain/merit.js';
@@ -681,6 +681,41 @@ function openMerit() {
   }));
 }
 
+/**
+ * 가점 1점 추가. 기준이 차면 가점 수정과 같은 전환(convertMerit)으로 포상휴가 1일을 넣는다 —
+ * 저장된 가점은 기준보다 작아야 하므로(MERIT_UNCONVERTED) 점수만 올려 저장하지 않는다.
+ * 확인창 없이 저장하고 전환 결과를 토스트로 알린다.
+ */
+function addMeritPoint() {
+  if (viewOnly()) return;
+  const { points, pointsPerDay } = state.merit;
+  if (points >= MERIT_POINTS_MAX) { toast(`가점은 ${MERIT_POINTS_MAX}점까지 넣을 수 있습니다.`, { error: true }); return; }
+  const candidate = { points: points + 1, pointsPerDay };
+  const r = convertMerit(candidate, { today, newId });
+  if (!r.ok) { toast(r.issues[0]?.message ?? '가점을 저장하지 못했습니다.', { error: true }); return; }
+  commit({ ...state, merit: r.merit, grants: [...state.grants, ...r.grants] },
+    r.days ? `포상휴가 ${r.days}일을 추가했습니다 (가점 ${r.used}점 사용)`
+      : pointsPerDay === null ? `가점 1점을 추가했습니다 (현재 ${r.merit.points}점)`
+        : `가점 1점을 추가했습니다 (다음 포상까지 ${pointsPerDay - r.merit.points}점)`);
+  refocusMerit('add-merit-point', 'subtract-merit-point');
+}
+
+/** 남은 가점만 차감한다. 이미 전환된 포상휴가는 건드리지 않는다. */
+function subtractMeritPoint() {
+  if (viewOnly() || state.merit.points <= 0) return;
+  const merit = { ...state.merit, points: state.merit.points - 1 };
+  commit({ ...state, merit }, `가점 1점을 뺐습니다 (현재 ${merit.points}점)`);
+  refocusMerit('subtract-merit-point', 'add-merit-point');
+}
+
+/** 저장 뒤 화면을 다시 그려도 연달아 누를 수 있게(키보드·화면 읽기) 같은 버튼에 포커스를 되돌린다. 막혔으면 옆 버튼으로. */
+function refocusMerit(...testIds) {
+  for (const id of testIds) {
+    const b = main.querySelector(`[data-testid="${id}"]`);
+    if (b && !b.disabled) { b.focus({ preventScroll: true }); return; }
+  }
+}
+
 function scheduleOf(s = state) {
   return s?.service ? computeSchedule(s.service, today) : null;
 }
@@ -771,11 +806,24 @@ async function readBackupFile(file) {
   if (file.size > MAX_BACKUP_BYTES) {
     return { ok: false, issues: [{ code: 'BACKUP_TOO_LARGE', severity: 'error', message: '백업 파일이 2MB를 넘습니다.' }] };
   }
-  return parseBackup(await file.text());
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    // 파일이 지워졌거나 권한이 바뀌면 읽기가 실패한다(NotReadableError 등) — 조용히 멈추지 않고 알린다
+    return { ok: false, issues: [{ code: 'BACKUP_READ', severity: 'error', message: '백업 파일을 읽지 못했습니다. 파일을 다시 골라 주세요.' }] };
+  }
+  return parseBackup(text);
 }
 
 async function importFile(file, { current: given, recovering = false } = {}) {
+  const serial = sheetSerial;
   const r = await readBackupFile(file);
+  // 파일을 읽는 사이 다른 시트(일정 편집 등)를 열었거나 닫았다면, 그 화면(작성 중일 수 있음)을 복원 확인창으로 덮지 않는다
+  if (serial !== sheetSerial) {
+    toast('파일을 읽는 동안 다른 화면을 열어 복원을 멈췄습니다. 복원하려면 백업 파일을 다시 골라 주세요.', { error: true });
+    return;
+  }
   if (!r.ok) {
     importIssues = r.issues.filter((i) => i.severity === 'error');
     if (recovering) toast(importIssues[0]?.message ?? '복원할 수 없는 파일입니다.', { error: true });
@@ -984,7 +1032,7 @@ function render() {
     });
   } else if (view === 'grants') {
     renderGrants(main, {
-      state, balances, today, schedule, onEditGrant: openGrant, onAddGrant: () => openGrant(null), onEditVisits: openVisits, onEditMerit: openMerit, onOpenTrip: openTrip,
+      state, balances, today, schedule, onEditGrant: openGrant, onAddGrant: () => openGrant(null), onEditVisits: openVisits, onEditMerit: openMerit, onAddMeritPoint: addMeritPoint, onSubtractMeritPoint: subtractMeritPoint, onOpenTrip: openTrip,
       onEditService: openService, onPromoGrant: (kind) => openGrant(null, { initialKind: kind }),
     });
   } else {

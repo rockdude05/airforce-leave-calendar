@@ -13,7 +13,7 @@ const STATUS_LABEL = { active: '사용 가능', pending: '개시 전', expired: 
  * 내 휴가 화면
  * @param {HTMLElement} root
  */
-export function renderGrants(root, { state, balances, today, schedule = null, onEditGrant, onAddGrant, onEditVisits, onEditMerit, onOpenTrip, onEditService, onPromoGrant }) {
+export function renderGrants(root, { state, balances, today, schedule = null, onEditGrant, onAddGrant, onEditVisits, onEditMerit, onAddMeritPoint, onSubtractMeritPoint, onOpenTrip, onEditService, onPromoGrant }) {
   const v = balances.visits;
   const grantById = new Map(state.grants.map((g) => [g.id, g]));
   const sorted = [...state.grants].sort((a, b) => {
@@ -80,7 +80,7 @@ export function renderGrants(root, { state, balances, today, schedule = null, on
         `앱 시작 전 ${v.baseline}회 (${formatDate(state.settings.visitBaselineAsOf, { weekday: false, year: true })} 기준) + 사용완료 ${v.used}회 + 계획 ${v.planned}회 = ${v.total}회 / 복무 중 총 ${VISIT_PRINCIPLE_LIMIT}회`),
       h('p', { class: 'small', 'data-testid': 'outing-month' }, `이번 달 외출 ${outingsInMonth(state.trips, today.slice(0, 7))}회 / 한 달 ${OUTING_MONTHLY_LIMIT}회 (남은 횟수는 다음 달로 넘어가지 않음)`),
       h('p', { class: 'muted small' }, '면회외출은 복무 중 총 7회입니다(3개월 주기 없음). 방문자 정보는 기록하지 않습니다.')),
-    meritSection(state.merit, onEditMerit),
+    meritSection(state.merit, onEditMerit, onAddMeritPoint, onSubtractMeritPoint),
     cancelled.length ? h('section', { 'aria-labelledby': 'cancelled-title' },
       h('h2', { id: 'cancelled-title', class: 'section-title' }, '취소한 일정'),
       h('ul', { class: 'trip-list' }, cancelled.map((t) => tripCard(t, grantById, onOpenTrip)))) : null);
@@ -205,8 +205,8 @@ export function renderVisitForm(root, { settings, onSave, onClose }) {
   return { isDirty: () => JSON.stringify(draft) !== pristine };
 }
 
-/** 가점 칸: 남은 가점과 다음 포상까지 */
-function meritSection(merit, onEdit) {
+/** 가점 칸: 남은 가점과 다음 포상까지. '+1점'·'−1점'은 받을(잘못 누를) 때마다 누르는 버튼, '가점 수정'은 기준(몇 점=1일)·점수를 직접 고칠 때 */
+function meritSection(merit, onEdit, onAddPoint, onSubtractPoint) {
   const { points, pointsPerDay: n } = merit;
   const bar = h('span', { class: 'merit-meter__fill' });
   // CSP(style-src 'self')는 style 속성을 막으므로 CSSOM으로 너비를 준다
@@ -221,7 +221,13 @@ function meritSection(merit, onEdit) {
     h('div', { class: 'section-head' },
       h('h2', { id: 'merit-title', class: 'section-title' }, '가점'),
       h('button', { type: 'button', class: 'btn btn--ghost btn--small', 'data-testid': 'edit-merit', onClick: onEdit }, '가점 수정')),
-    ...body);
+    ...body,
+    // 받을 때마다 누르는 버튼은 숫자 바로 아래에 크게 — 여러 점을 받으면 연달아 누른다. 설정(가점 수정)은 제목 줄에 둔다.
+    h('div', { class: 'merit-stepper', role: 'group', 'aria-label': '가점 1점씩 조절' },
+      h('button', { type: 'button', class: 'btn btn--ghost', 'data-testid': 'subtract-merit-point', 'aria-label': '가점 1점 빼기',
+        disabled: points <= 0, onClick: onSubtractPoint }, '−1점'),
+      h('button', { type: 'button', class: 'btn btn--primary', 'data-testid': 'add-merit-point', 'aria-label': '가점 1점 추가',
+        disabled: points >= MERIT_POINTS_MAX, onClick: onAddPoint }, '+1점')));
 }
 
 /** 가점 수정 시트. 기준이 찬 만큼 저장할 때 포상휴가로 바뀐다. */

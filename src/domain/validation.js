@@ -178,7 +178,8 @@ export function titleGrantMismatch(state, t) {
   for (const [word, josa, isKind] of TITLE_GRANT_WORDS) {
     if (!t.title.includes(word)) continue;
     const matches = (g) => isKind(g) || g.label.includes(word);
-    if (used.some(matches)) return null;
+    // 제목에 종류가 여럿이면(예: '포상 + 위로휴가') 하나씩 모두 확인한다
+    if (used.some(matches)) continue;
     const names = [...new Set(used.map((g) => g.label))].join(', ');
     const owned = state.grants.some(matches);
     return issue('warning', 'TITLE_GRANT_MISMATCH', owned

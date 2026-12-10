@@ -418,6 +418,9 @@ div.pass__main { cursor: default; }
 .merit-meter { height: 10px; margin: 6px 0 10px; border-radius: 999px; background: var(--card); border: 2px solid var(--plum); overflow: hidden; }
 .merit-meter__fill { display: block; height: 100%; background: var(--plum); }
 .merit-preview:empty { display: none; }
+/* 연달아 누르는 버튼: 두 번 탭 확대(iOS)를 막고, 더하기를 넓게 */
+.merit-stepper { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin: 4px 0 8px; }
+.merit-stepper .btn { touch-action: manipulation; font-variant-numeric: tabular-nums; }
 
 /* ---------- 설정 ---------- */
 .rules { padding-left: 20px; margin: 0 0 8px; font-size: 14px; }
