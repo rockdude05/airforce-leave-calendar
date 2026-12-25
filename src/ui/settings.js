@@ -112,7 +112,8 @@ export function renderRestoreConfirm(root, { current, incoming, fromVersion, iss
   } }, '이 파일로 덮어쓰기');
   const lost = current.service && !incoming.service ? current.service : null;
   const lostReceived = (current.received ?? []).length && !(incoming.received ?? []).length ? (current.received ?? []).length : 0;
-  const count = (s) => `휴가 ${s.grants.length}건 · 일정 ${s.trips.length}건 (취소 ${s.trips.filter((t) => t.status === 'cancelled').length}) · 면회외출 시작 ${s.settings.visitBaselineCount}회 · 가점 ${s.merit.points}점 · 받은 일정 ${(s.received ?? []).length}명`;
+  const count = (s) => `휴가 ${s.grants.length}건 · 일정 ${s.trips.length}건 (취소 ${s.trips.filter((t) => t.status === 'cancelled').length}) · 면회외출 시작 ${s.settings.visitBaselineCount}회 · 가점 ${s.merit.points}점 · 받은 일정 ${(s.received ?? []).length}명 · 계산기 계획 ${s.calculator.plans.length}건 · 예상 휴가 ${s.calculator.expected.length}건`;
+  const calcSize = (s) => s.calculator.plans.length + s.calculator.expected.length + (s.calculator.performance ? 1 : 0);
   fill(root, 
     h('header', { class: 'sheet__head' }, h('h2', null, '백업에서 복원'),
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': '닫기', onClick: onClose }, '✕')),
@@ -127,6 +128,8 @@ export function renderRestoreConfirm(root, { current, incoming, fromVersion, iss
         '이 백업에는 가점 정보가 없어 가점 0점·기준 없음으로 복원됩니다') : null,
       fromVersion < 6 && current.trips.some(t => t.preparation.length) ? h('p', { class: 'issue issue--warning', 'data-testid': 'restore-preparation-warning' },
         '이 백업에는 출타 준비 체크가 없습니다. 복원하면 현재 준비 체크가 모두 지워지고 빈 체크로 시작합니다.') : null,
+      calcSize(current) && !calcSize(incoming) ? h('p', { class: 'issue issue--warning', 'data-testid': 'restore-calculator-warning' },
+        '이 백업에는 휴가 계산기 기록이 없어 지금 계산기 계획과 예상 휴가가 지워집니다') : null,
       lostReceived ? h('p', { class: 'issue issue--warning', 'data-testid': 'restore-received-warning' },
         `이 백업에는 받은 일정이 없어 지금 받은 일정 ${lostReceived}명이 지워집니다. 필요하면 나중에 다시 받으세요`) : null,
       h('p', { class: 'small' }, '복원하면 지금 기록이 백업 파일 내용으로 바뀝니다. 먼저 지금 기록을 받아 두세요.'),

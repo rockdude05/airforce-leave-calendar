@@ -13,7 +13,7 @@ const STATUS_LABEL = { active: '사용 가능', pending: '개시 전', expired: 
  * 내 휴가 화면
  * @param {HTMLElement} root
  */
-export function renderGrants(root, { state, balances, today, schedule = null, onEditGrant, onAddGrant, onEditVisits, onEditMerit, onAddMeritPoint, onSubtractMeritPoint, onOpenTrip, onEditService, onPromoGrant }) {
+export function renderGrants(root, { state, balances, today, schedule = null, onEditGrant, onAddGrant, onEditVisits, onEditMerit, onAddMeritPoint, onSubtractMeritPoint, onOpenTrip, onEditService, onPromoGrant, modeSwitch = null }) {
   const v = balances.visits;
   const grantById = new Map(state.grants.map((g) => [g.id, g]));
   const sorted = [...state.grants].sort((a, b) => {
@@ -56,7 +56,7 @@ export function renderGrants(root, { state, balances, today, schedule = null, on
       h('p', { class: 'muted small' }, '지금 실제로 쓸 수 있는 휴가부터 하나씩 입력하세요. 정기휴가 기준은 일병 10일, 상병 8일, 병장 10일이지만 아직 받지 않았거나 이미 쓴 몫은 넣지 않습니다.'));
 
   const cancelled = state.trips.filter((t) => t.status === 'cancelled');
-  fill(root, 
+  fill(root, modeSwitch,
     h('h1', { class: 'view-title' }, '내 휴가'),
     promoButtons(missingPromotionGrants(schedule, state.grants, today), schedule, (kind) => onPromoGrant?.(kind)),
     summary,
@@ -103,10 +103,10 @@ function num(label, value, strong = false) {
  * 지급 건 입력 시트
  * @param {HTMLElement} root
  */
-export function renderGrantForm(root, { grant, today, usage, initialKind, auto = null, onSave, onDelete, onClose }) {
+export function renderGrantForm(root, { grant, today, usage, initialKind, initialAmount = '', auto = null, onSave, onDelete, onClose }) {
   const isNew = !grant;
   const startKind = initialKind && GRANT_KINDS.includes(initialKind) ? initialKind : 'regular-private-first';
-  const draft = grant ? { ...grant } : { id: newId('g'), kind: startKind, label: GRANT_KIND_LABELS[startKind], amount: '', balanceAsOf: today, availableFrom: null, expiresOn: null };
+  const draft = grant ? { ...grant } : { id: newId('g'), kind: startKind, label: GRANT_KIND_LABELS[startKind], amount: initialAmount, balanceAsOf: today, availableFrom: null, expiresOn: null };
   const pristine = JSON.stringify(draft);
   let labelTouched = !isNew;
   let error = '';

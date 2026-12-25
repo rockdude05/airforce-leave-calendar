@@ -1031,3 +1031,137 @@ p.trip-plan-entry--new { display: block; border-left-color: var(--line); }
   .plan-composer__row { grid-template-columns: 100px minmax(0, 1fr); }
   .plan-hero__route { font-size: 22px; }
 }
+
+/* ---------- 1년 보기 (1.8) ---------- */
+.cal-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 200px; margin: 18px auto 4px; padding: 3px; border-radius: 10px; background: #D8E0EA; }
+.cal-mode__btn { min-height: 44px; border: 0; border-radius: 8px; background: none; color: var(--slate); font-size: 15px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.cal-mode__btn[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 800; box-shadow: inset 0 -3px 0 var(--sky-line), 0 1px 3px rgba(15, 31, 61, 0.25); }
+.view > .year, .view > .cal-mode + .cal-wrap { margin-top: 4px; }
+.year-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.year-head__title { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.2; margin: 0 8px 0 4px; }
+.year-head__today { margin-left: auto; }
+.year-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ymonth {
+  display: flex; flex-direction: column; min-width: 0; padding: 6px 4px 7px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+  text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.ymonth.is-current { border-color: var(--air); box-shadow: inset 0 3px 0 var(--sky-line); }
+.ymonth__title { font-size: 15px; font-weight: 800; line-height: 20px; padding-left: 3px; }
+.ymonth.is-current .ymonth__title { color: var(--air); }
+.ymonth__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 2px; }
+.ymonth__wd { font-size: 9px; line-height: 14px; text-align: center; color: var(--slate); }
+.ymonth__day { position: relative; display: grid; place-items: center; height: 16px; font-size: 10px; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; overflow-wrap: normal; }
+.ymonth__day.is-sun { color: var(--danger); }
+.ymonth__day.is-sat { color: var(--air); }
+/* 출타 띠: 계획 = 빗금+테두리, 사용완료 = 채움 (한 달 보기의 막대와 같은 색) */
+.band--leave { --c: var(--air); }
+.band--performance { --c: var(--teal); }
+.band--visit { --c: var(--plum); }
+.band--outing { --c: var(--slate); }
+.band--completed.band--leave { --c: var(--ink); }
+.ymonth__day.band { color: #fff; font-weight: 800; background: var(--c); }
+.ymonth__day.band--planned {
+  color: var(--ink);
+  background: #D5DFEF;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 34%, #fff) 0 2px, color-mix(in srgb, var(--c) 10%, #fff) 2px 5px);
+  border-block: 1px solid var(--c);
+}
+.ymonth__day.band--start { border-top-left-radius: 5px; border-bottom-left-radius: 5px; }
+.ymonth__day.band--end { border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
+.ymonth__day.band--planned.band--start { border-left: 1px solid var(--c); }
+.ymonth__day.band--planned.band--end { border-right: 1px solid var(--c); }
+.ymonth__day.is-today .ymonth__num { min-width: 15px; height: 15px; display: grid; place-items: center; border-radius: 50%; background: var(--ink); color: #fff; font-weight: 800; box-shadow: 0 0 0 1.5px var(--sky-line); }
+.ymonth__people { position: absolute; left: 0; right: 0; bottom: -1px; display: flex; justify-content: center; gap: 1px; }
+.ymonth__person { width: 4px; height: 4px; border-radius: 50%; background: var(--p); box-shadow: 0 0 0 1px #fff; }
+.ymonth__more { font-style: normal; font-size: 9px; font-weight: 800; line-height: 4px; color: var(--ink); text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
+.ymonth__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 4px; padding-left: 3px; font-size: 11px; line-height: 15px; }
+.ymonth__sum { font-weight: 700; }
+.ymonth__marks { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.ymonth__mark { display: inline-flex; align-items: center; gap: 2px; }
+.swatch--kind { background: var(--c); }
+@media (max-width: 359px) {
+  .year-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ymonth__day { font-size: 11px; height: 18px; }
+}
+@media (min-width: 700px) {
+  .view--year { max-width: 1240px; padding-inline: 24px; }
+  .year-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .ymonth { padding: 6px 10px 7px; }
+  .ymonth__title { padding-left: 4px; font-size: 16px; }
+  .ymonth__wd { font-size: 10px; }
+  .ymonth__day { font-size: 12px; letter-spacing: 0; }
+}
+/* iPad 세로처럼 높은 화면: 남는 높이만큼 날짜를 키운다 */
+@media (min-width: 700px) and (min-height: 1000px) {
+  .ymonth { padding: 10px 10px 11px; }
+  .ymonth__title { font-size: 19px; line-height: 26px; }
+  .ymonth__wd { font-size: 11px; line-height: 20px; }
+  .ymonth__day { height: 27px; font-size: 14px; }
+  .ymonth__day.is-today .ymonth__num { min-width: 24px; height: 24px; }
+  .ymonth__foot { margin-top: 8px; font-size: 13px; line-height: 18px; }
+  .ymonth__person { width: 5px; height: 5px; }
+}
+
+/* ---------- 휴가 계산기 (1.9) ---------- */
+.cal-mode--wide { width: 260px; margin-top: 12px; }
+.calc-short { grid-column: 1 / -1; margin: 0; padding: 10px 14px; background: var(--warn-bg); color: var(--warn-ink); font-weight: 700; }
+.calc-table-wrap { grid-column: 1 / -1; background: var(--card); padding: 4px 8px 8px; }
+.calc-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.calc-table th, .calc-table td { padding: 8px 4px; text-align: right; border-top: 1px solid var(--line-soft); white-space: nowrap; }
+.calc-table thead th { border-top: 0; font-size: 12px; color: var(--slate); font-weight: 600; }
+.calc-table th:first-child { text-align: left; }
+.calc-table .is-free { font-weight: 800; color: var(--air); }
+.calc-notices { display: grid; gap: 8px; }
+.calc-notices .notice { margin: 0; }
+.calc-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); }
+.calc-notice p { margin: 0; }
+.calc-notice .btn { flex: none; }
+.calc-plans, .calc-basis, .calc-steps, .calc-takes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.calc-plan { border: 1px dashed var(--air); border-radius: 8px; background: var(--card); overflow: hidden; }
+.calc-plan.is-short { border-color: #C79A1E; }
+.calc-plan.is-excluded { border-color: var(--line-strong); }
+.calc-plan__main { display: grid; gap: 3px; width: 100%; padding: 12px 14px; border: 0; background: none; text-align: left; cursor: pointer; }
+.calc-plan__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.calc-plan__why { color: var(--warn-ink); font-weight: 600; }
+.calc-plan__move { width: 100%; min-height: 44px; border: 0; border-top: 1px solid var(--line-soft); background: var(--sky-wash); color: var(--air); font-size: 14px; font-weight: 700; cursor: pointer; }
+.calc-basis { gap: 0; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.calc-basis__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; }
+.calc-basis__row + .calc-basis__row { border-top: 1px solid var(--line-soft); }
+.calc-basis__row > div { display: grid; gap: 2px; min-width: 0; }
+.calc-basis__row .btn { flex: none; }
+.link-btn { min-height: 32px; padding: 4px 6px; border: 0; background: none; color: var(--air); font-weight: 700; text-decoration: underline; cursor: pointer; }
+/* 계산기 계획 띠: 빗금 없는 옅은 바탕 + 점선 — 실제 계획(빗금+실선)·사용완료(채움)와 구분 */
+.ymonth__day.band--draft { color: var(--ink); background: #E8EEF7; background: color-mix(in srgb, var(--c) 14%, #fff); border-block: 1px dashed var(--c); }
+.ymonth__day.band--draft.band--start { border-left: 1px dashed var(--c); }
+.ymonth__day.band--draft.band--end { border-right: 1px dashed var(--c); }
+.swatch--kind.band--draft { background: #E8EEF7; border: 1px dashed var(--c); }
+/* 날짜 고르기 */
+.pick__head { display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 18px; }
+.pick__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 4px; }
+.pick__wd { text-align: center; font-size: 12px; color: var(--slate); line-height: 24px; }
+.pick__day { min-width: 0; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: none; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.pick__day.is-sun { color: var(--danger); }
+.pick__day.is-sat { color: var(--air); }
+.pick__day:disabled { color: #8A94A3; font-weight: 400; cursor: not-allowed; }
+.pick__day.is-taken { background: #E3E8EF; text-decoration: line-through; }
+.pick__day.is-on { background: var(--air); color: #fff; font-weight: 800; }
+.pick__day.is-start { border-top-left-radius: 10px; border-bottom-left-radius: 10px; }
+.pick__day.is-end { border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
+.pick__here { margin: 8px 0 0; }
+.pick-detail { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
+.pick-detail__range { margin: 0 0 10px; font-size: 17px; }
+.calc-steps li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 6px 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.calc-steps li > span:first-child { display: grid; }
+.calc-steps small { color: var(--slate); font-size: 13px; }
+.calc-steps__ctl { display: flex; align-items: center; gap: 4px; }
+.calc-steps output { min-width: 48px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
+.step-btn { width: 48px; height: 48px; border: 1px solid var(--steel); border-radius: 8px; background: var(--card); color: var(--air); font-size: 22px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+.step-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.pick-detail > p { margin: 10px 0 0; }
+.calc-takes { margin: 10px 0; gap: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.calc-takes li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; }
+.calc-takes li + li { border-top: 1px solid var(--line-soft); }
+@media (min-width: 700px) {
+  .view--calc { max-width: 900px; padding-inline: 24px; }
+}

@@ -1,6 +1,6 @@
-import { isDateOnly } from './dates.js';
+import { addDays, isDateOnly } from './dates.js';
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 export const RULE_VERSION = 'unit-user-2026-10-03';
 export const STORAGE_KEY = 'airforce-leave-calendar:v1';
 export const VISIT_PRINCIPLE_LIMIT = 7;
@@ -64,6 +64,7 @@ export function createEmptyState(today) {
     merit: emptyMerit(),
     promotionGrants: emptyPromotionGrants(),
     received: [],
+    calculator: emptyCalculator(),
   };
 }
 
@@ -96,6 +97,20 @@ export function emptyPromotionGrants() {
 export function emptyMerit() {
   return { points: 0, pointsPerDay: null };
 }
+
+/** 휴가 계산기(9판): 성과제 기준 잔량·예상 휴가·계산기 계획. 실제 일정(trips)과 따로 둔다 (2026-12-25 사용자 결정) */
+export function emptyCalculator() {
+  return { performance: null, expected: [], plans: [] };
+}
+/** 계산기의 휴가 묶음. 순서는 화면 표시와 같은 조건일 때의 배치 우선순위 */
+export const CALC_SOURCES = Object.freeze(['performance', 'other', 'regular']);
+export const CALC_SOURCE_LABELS = Object.freeze({ regular: '정기휴가', performance: '성과제외박', other: '포상·위로 등' });
+/** 아직 받지 않은 예상 휴가의 종류 — 받으면 같은 종류의 지급 건이 된다 */
+export const EXPECTED_KINDS = Object.freeze(['reward', 'consolation', 'other']);
+
+export const planDays = (plan) => plan.parts.reduce((n, p) => n + p.days, 0);
+/** 계산기 계획의 끝 날짜. parts는 start부터 차례로 이어진다. */
+export const planEnd = (plan) => addDays(plan.start, planDays(plan) - 1);
 
 export function emptyTransport() {
   return { assessment: 'unknown', issued: false, validFrom: null, validTo: null, note: '' };

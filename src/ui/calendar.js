@@ -10,6 +10,7 @@ import { statusLabel } from '../domain/share-text.js';
 import { findPerformanceTrips } from '../domain/service.js';
 import { serviceMarks } from './service.js';
 import { planLabel, planSummaryText, todayItems } from './plan.js';
+import { yearSection } from './year.js';
 
 /** 받은 사람 수가 많을 때 칸에 보이는 막대 수 */
 const PEOPLE_BARS_MAX = 3;
@@ -99,6 +100,12 @@ function planStrip(trip, today, onOpenPlan) {
 export function renderCalendar(root, opts) {
   const { month, state, today, selected } = opts;
   const viewOnly = opts.viewOnly === true;
+  if (opts.mode === 'year') {
+    // 1년 보기: 출타증·날짜 상세·공유 단추를 빼고 달력부터 보여 준다. 편집은 한 달 보기에서만 한다.
+    fill(root, viewOnly ? viewOnlyNote(state) : null, modeSwitch(opts),
+      yearSection(opts), legend(Boolean(opts.schedule) && !viewOnly, (state.received ?? []).length > 0, viewOnly, true));
+    return;
+  }
   const cells = monthGrid(month);
   // 보기 전용: 내 일정 막대·복무 표식·출타증·안내를 그리지 않는다(기록은 보존). 받은 일정만 남는다.
   const byDate = viewOnly ? new Map() : segmentsByDate(state.trips, cells);
@@ -166,9 +173,17 @@ export function renderCalendar(root, opts) {
   fill(root,
     viewOnly ? viewOnlyNote(state) : pass(opts),
     opts.welcome ? welcome(opts) : null,
+    modeSwitch(opts),
     h('section', { class: 'cal-wrap', 'aria-label': '월간 달력' }, head, shareRow(opts), grid, legend(Boolean(opts.schedule) && !viewOnly, (state.received ?? []).length > 0, viewOnly)),
     dayDetail(opts, grantById, marks.get(selected) ?? [], people.get(selected) ?? [], byDate.get(selected) ?? []),
   );
+}
+
+/** 한 달 / 1년 전환 */
+function modeSwitch({ mode, onModeChange }) {
+  const item = (value, label) => h('button', { type: 'button', class: 'cal-mode__btn', 'data-testid': `cal-mode-${value}`,
+    'aria-pressed': (mode ?? 'month') === value ? 'true' : 'false', onClick: () => onModeChange(value) }, label);
+  return h('div', { class: 'cal-mode', role: 'group', 'aria-label': '달력 보기 방식' }, item('month', '한 달'), item('year', '1년'));
 }
 
 /** 일정 공유·받기 입구. 공유는 내 일정이 있어야 의미가 있으므로 onShare가 없으면(보기 전용) 받기만 보인다. */
@@ -200,13 +215,15 @@ function viewOnlyNote(state) {
     h('p', { class: 'muted small' }, '바뀐 일정은 다시 받아야 합니다. 설정에서 이 모드를 끌 수 있습니다.'));
 }
 
-function legend(hasSchedule, hasPeople = false, viewOnly = false) {
+function legend(hasSchedule, hasPeople = false, viewOnly = false, year = false) {
   if (viewOnly) return hasPeople ? h('p', { class: 'legend' }, h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--people', 'aria-hidden': 'true' }), '받은 동기 일정 (사람마다 색)')) : null;
   return h('p', { class: 'legend' },
     h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--planned', 'aria-hidden': 'true' }), '계획'),
     h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--completed', 'aria-hidden': 'true' }), '사용완료'),
-    h('span', { class: 'legend__item' }, '휴 휴가 · 성 성과제외박 · 외 외출 · 면 면회외출'),
-    hasSchedule ? h('span', { class: 'legend__item' }, '날짜 위: 진 진급 · 전 전역 · 성 성과제 생기는 날') : null,
+    year ? [['leave', '휴가'], ['performance', '성과제외박'], ['outing', '외출'], ['visit', '면회외출']].map(([kind, label]) =>
+      h('span', { class: 'legend__item' }, h('i', { class: `swatch swatch--kind band--${kind}`, 'aria-hidden': 'true' }), label))
+      : h('span', { class: 'legend__item' }, '휴 휴가 · 성 성과제외박 · 외 외출 · 면 면회외출'),
+    hasSchedule ? h('span', { class: 'legend__item' }, year ? '달 아래: 진 진급 · 전 전역 · 성 성과제 생기는 날' : '날짜 위: 진 진급 · 전 전역 · 성 성과제 생기는 날') : null,
     hasPeople ? h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--people', 'aria-hidden': 'true' }), '받은 동기 일정 (사람마다 색)') : null);
 }
 

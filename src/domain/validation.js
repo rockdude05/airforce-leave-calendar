@@ -1,8 +1,9 @@
-import { compareDates, isDateOnly, addDays, koreanDate } from './dates.js';
+import { compareDates, isDateOnly, addDays, koreanDate, toDayNumber } from './dates.js';
 import {
   GRANT_KINDS, SEGMENT_KINDS, TRIP_STATUSES, TRANSPORT_ASSESSMENTS, SEGMENT_KIND_LABELS, VISIT_PRINCIPLE_LIMIT, OUTING_MONTHLY_LIMIT,
   MERIT_POINTS_MAX, MERIT_PER_DAY_MAX, PROMOTION_KINDS, PROMOTION_STATUSES,
   RECEIVED_LIMIT, SHARE_ITEMS_LIMIT, NICKNAME_LIMIT, COLOR_SLOTS, SHARE_ID_RE,
+  CALC_SOURCES, EXPECTED_KINDS, planDays, planEnd,
 } from './model.js';
 import { validatePreparation } from './preparation.js';
 import { validatePlan } from './vacation-plan.js';
@@ -81,7 +82,7 @@ function transportIssues(tr) {
 }
 
 /** 일정 단독 구조 검사 (다른 일정·지급 건과 무관). version<5 기록에는 shareConfirmed가 없다. */
-export function tripFieldIssues(t, { version = 8 } = {}) {
+export function tripFieldIssues(t, { version = 9 } = {}) {
   if (!t || typeof t !== 'object') return [err('TRIP_SHAPE', '일정 형식이 올바르지 않습니다.')];
   const out = [];
   if (!isId(t.id)) out.push(err('ID_INVALID', '일정 식별자가 올바르지 않습니다.'));
@@ -325,7 +326,7 @@ export function validateGrantDelete(state, id) {
 }
 
 /** 면회외출 시작 전 횟수 설정 */
-export function validateSettings(state, settings, { version = 8 } = {}) {
+export function validateSettings(state, settings, { version = 9 } = {}) {
   const out = [];
   if (!settings || typeof settings !== 'object') return [err('SETTINGS_SHAPE', '설정 형식이 올바르지 않습니다.')];
   if (version >= 5) {
@@ -418,6 +419,7 @@ const STATE_KEYS_BY_VERSION = {
   6: ['schemaVersion', 'ruleVersion', 'grants', 'trips', 'settings', 'service', 'merit', 'promotionGrants', 'received'],
   7: ['schemaVersion', 'ruleVersion', 'grants', 'trips', 'settings', 'service', 'merit', 'promotionGrants', 'received'],
   8: ['schemaVersion', 'ruleVersion', 'grants', 'trips', 'settings', 'service', 'merit', 'promotionGrants', 'received'],
+  9: ['schemaVersion', 'ruleVersion', 'grants', 'trips', 'settings', 'service', 'merit', 'promotionGrants', 'received', 'calculator'],
 };
 
 const KEYS = {
@@ -475,6 +477,49 @@ export function validateReceived(received, settings) {
   return out;
 }
 
+/* ---------------- 휴가 계산기 (9판) ---------------- */
+
+const MAX_DAY = toDayNumber('9999-12-31');
+const isLeaveDays = (v, min) => Number.isInteger(v) && v >= min && v <= LIMITS.amount;
+
+function planShapeOk(p) {
+  return exactKeys(p, ['id', 'start', 'parts']) && isId(p.id) && isDateOnly(p.start) && Array.isArray(p.parts) && p.parts.length > 0
+    && p.parts.every((x) => exactKeys(x, ['source', 'days']) && CALC_SOURCES.includes(x.source) && Number.isSafeInteger(x.days) && x.days >= 1)
+    && new Set(p.parts.map((x) => x.source)).size === p.parts.length
+    && toDayNumber(p.start) + planDays(p) - 1 <= MAX_DAY; // 날짜를 펼치기 전에 끝 날짜부터 확인한다
+}
+
+/**
+ * 계산기 기록 검사. 구조와 계획끼리의 겹침만 본다 — 실제 일정과의 겹침·모자람·지난 날짜를 오류로 만들면
+ * 날짜가 지나거나 전역일을 고친 것만으로 다른 기록까지 저장이 막힌다.
+ * @returns {Issue[]}
+ */
+export function validateCalculator(calc) {
+  if (!exactKeys(calc, ['performance', 'expected', 'plans']) || !Array.isArray(calc.expected) || !Array.isArray(calc.plans)) {
+    return [err('CALC_SHAPE', '휴가 계산기 기록 형식이 올바르지 않습니다.')];
+  }
+  const out = [];
+  const p = calc.performance;
+  if (p !== null && !(exactKeys(p, ['asOf', 'remaining']) && isDateOnly(p.asOf) && isLeaveDays(p.remaining, 0))) {
+    out.push(err('CALC_PERFORMANCE', `지금 쓸 수 있는 성과제는 0~${LIMITS.amount} 사이의 정수로 입력해 주세요.`, 'remaining'));
+  }
+  const seen = new Set();
+  for (const e of calc.expected) {
+    if (!exactKeys(e, ['id', 'kind', 'days', 'from']) || !isId(e.id) || !EXPECTED_KINDS.includes(e.kind) || !isOptionalDate(e.from)) {
+      out.push(err('CALC_EXPECTED', '예상 휴가 기록이 올바르지 않습니다.'));
+      continue;
+    }
+    if (!isLeaveDays(e.days, 1)) out.push(err('CALC_EXPECTED_DAYS', `예상 일수는 1~${LIMITS.amount} 사이의 정수로 입력해 주세요.`, 'days'));
+    if (seen.has(e.id)) out.push(err('DUPLICATE_ID', '같은 예상 휴가가 두 번 들어 있습니다.'));
+    seen.add(e.id);
+  }
+  if (!calc.plans.every(planShapeOk)) return [...out, err('CALC_PLAN', '계산기 계획 기록이 올바르지 않습니다.')];
+  if (new Set(calc.plans.map((x) => x.id)).size !== calc.plans.length) out.push(err('DUPLICATE_ID', '같은 계산기 계획이 두 번 들어 있습니다.'));
+  const sorted = [...calc.plans].sort((a, b) => compareDates(a.start, b.start));
+  if (sorted.some((x, i) => i > 0 && compareDates(planEnd(sorted[i - 1]), x.start) >= 0)) out.push(err('CALC_PLAN_OVERLAP', '날짜가 겹치는 계산기 계획이 있습니다.'));
+  return out;
+}
+
 function exactKeys(obj, keys) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
   const own = Object.keys(obj);
@@ -483,12 +528,12 @@ function exactKeys(obj, keys) {
 
 /**
  * 외부 입력(unknown)을 전체 상태로 검증한다. error가 하나라도 있으면 사용하지 않는다.
- * version은 검증할 기록 판(1~8). 이행기는 1판 원본을 1판 규칙으로 먼저 검증한다.
+ * version은 검증할 기록 판(1~9). 이행기는 1판 원본을 1판 규칙으로 먼저 검증한다.
  * @param {unknown} input
- * @param {{version?: 1|2|3|4|5|6|7|8}} [opts]
+ * @param {{version?: 1|2|3|4|5|6|7|8|9}} [opts]
  * @returns {Issue[]}
  */
-export function validateState(input, { version = 8 } = {}) {
+export function validateState(input, { version = 9 } = {}) {
   const stateKeys = STATE_KEYS_BY_VERSION[version];
   if (!stateKeys) throw new RangeError(`unsupported validation version: ${String(version)}`);
   if (!exactKeys(input, stateKeys)) return [err('STATE_SHAPE', '앱 기록 형식이 아닙니다.')];
@@ -531,6 +576,7 @@ export function validateState(input, { version = 8 } = {}) {
   if (version >= 2) out.push(...validateService(s.service));
   if (version >= 3) out.push(...validateMerit(s.merit));
   if (version >= 4 && Array.isArray(s.grants)) out.push(...validatePromotionGrants(s.promotionGrants, s.grants));
+  if (version >= 9) out.push(...validateCalculator(s.calculator));
   if (out.some((i) => i.severity === 'error')) return dedupe(out);
 
   // 구조가 유효할 때만 상호 불변식 검사

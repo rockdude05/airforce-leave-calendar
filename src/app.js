@@ -1,8 +1,8 @@
 // 컨트롤러: 모든 변경 후보를 검증하고, 저장에 성공한 뒤에만 화면 상태를 바꾼다.
-import { seoulToday } from './domain/dates.js';
+import { seoulToday, shiftMonth } from './domain/dates.js';
 import { createEmptyState, STORAGE_KEY, RULE_VERSION, newId, MERIT_POINTS_MAX } from './domain/model.js';
 import { calculateBalances, tripGrantUsage } from './domain/balances.js';
-import { validateTrip, validateGrantChange, validateGrantDelete, validateSettings } from './domain/validation.js';
+import { validateTrip, validateGrantChange, validateGrantDelete, validateSettings, validateCalculator } from './domain/validation.js';
 import { convertMerit } from './domain/merit.js';
 import { planPromotionGrants, promotionEntryAfterEdit, promotionGrantsAfterDelete, entryForGrant } from './domain/promotion.js';
 import { snapshotGrantKinds, hasChangedGrantKinds, resetPreparationForGrant } from './domain/preparation.js';
@@ -10,6 +10,8 @@ import { loadState, saveState, serializeBackup, parseBackup, MAX_BACKUP_BYTES } 
 import { h, fill } from './ui/dom.js';
 import { renderCalendar } from './ui/calendar.js';
 import { renderGrants, renderGrantForm, renderVisitForm, renderMeritForm } from './ui/grants.js';
+import { renderCalculator, grantsModeSwitch, renderCalcPlanForm, renderPerformanceForm, renderExpectedForm, renderTransferConfirm } from './ui/calculator.js';
+import { calculate, receiveExpected, transferPreview } from './domain/calculator.js';
 import { renderTripEditor } from './ui/trip-editor.js';
 import { renderPlanSheet } from './ui/plan.js';
 import { renderSettings, renderRestoreConfirm } from './ui/settings.js';
@@ -42,6 +44,12 @@ let today = seoulToday();
 let state = null;
 let month = today.slice(0, 7);
 let selected = today;
+/** 달력 보기 방식. 기록에 저장하지 않는다 — 앱을 열면 항상 한 달 보기 @type {'month'|'year'} */
+let calendarMode = 'month';
+/** 내 휴가 탭: 가진 휴가(mine) | 휴가 계산기(calc). 기록에 저장하지 않는다 @type {'mine'|'calc'} */
+let grantsMode = 'mine';
+/** 계산기 1년 달력이 보여 주는 해의 달 */
+let calcMonth = today.slice(0, 7);
 /** 링크(#s=코드)로 열렸을 때 받으려는 코드. 주소에서는 바로 지우고 메모리에만 둔다. 기록 복구 중에도 잃지 않는다. */
 let pendingShareCode = readShareHash();
 let view = viewFromHash();
@@ -392,8 +400,11 @@ function openReceiveInput(text = pendingShareCode ?? '', error = null) {
   }), { kind: 'view' });
 }
 
-/** 내 기록이 없음 = 휴가·일정·복무 정보·가점이 모두 없음 (가족·지인 판별). 받은 일정이 있어도 내 기록이 없으면 보기 전용 후보다. */
-const isFirstRun = () => state && !state.grants.length && !state.trips.length && !state.service && state.merit.points === 0;
+/** 계산기에 넣은 것이 있음 */
+const hasCalculator = () => state.calculator.plans.length > 0 || state.calculator.expected.length > 0 || state.calculator.performance !== null;
+
+/** 내 기록이 없음 = 휴가·일정·복무 정보·가점·계산기가 모두 없음 (가족·지인 판별). 받은 일정이 있어도 내 기록이 없으면 보기 전용 후보다. */
+const isFirstRun = () => state && !state.grants.length && !state.trips.length && !state.service && state.merit.points === 0 && !hasCalculator();
 
 /** 사용자가 확인한 판정 결과. 저장 직전 같은지 다시 본다. */
 const classificationKey = (c) => JSON.stringify({ kind: c.kind, nickname: c.entry?.nickname ?? null, issuedOn: c.entry?.issuedOn ?? null, items: c.entry?.items ?? null });
@@ -448,6 +459,7 @@ function saveReceived(code, payload, confirmedKey, { nickname, viewOnly }) {
   closeSheet({ force: true });
   month = first.start.slice(0, 7);
   selected = first.start;
+  calendarMode = 'month'; // 받은 날짜의 상세가 보이도록
   if (view !== 'calendar') setView('calendar'); else render();
   toast(`${nickname.trim()}의 일정 ${payload.items.length}건을 받았습니다.`);
 }
@@ -603,14 +615,16 @@ function deleteTrip(id) {
   return r;
 }
 
-function openGrant(id, { initialKind } = {}) {
+/** received: '받았어요'로 연 예상 휴가 — 휴가 추가와 예상 줄 정리를 한 번에 저장한다 */
+function openGrant(id, { initialKind, received = null } = {}) {
   if (viewOnly()) return;
+  const receivedBase = received ? JSON.stringify(received) : null;
   const grant = id ? state.grants.find((g) => g.id === id) : null;
   const base = grant ? JSON.stringify(grant) : null;
   openSheet((root) => renderGrantForm(root, {
-    grant, today, initialKind, auto: grant ? entryForGrant(state.promotionGrants, grant.id)?.entry.status ?? null : null, usage: grant ? calculateBalances(state, today).byGrant[grant.id] : null,
+    grant, today, initialKind, initialAmount: received?.days ?? '', auto: grant ? entryForGrant(state.promotionGrants, grant.id)?.entry.status ?? null : null, usage: grant ? calculateBalances(state, today).byGrant[grant.id] : null,
     onSave: (candidate, replaceId) => {
-      const stale = staleCheck(state.grants, replaceId, base);
+      const stale = staleCheck(state.grants, replaceId, base) ?? (received ? staleCheck(state.calculator.expected, received.id, receivedBase) : null);
       if (stale) return { ok: false, error: stale };
       const issues = validateGrantChange(state, candidate, replaceId);
       if (issues.some((i) => i.severity === 'error')) return { ok: false, issues };
@@ -621,8 +635,11 @@ function openGrant(id, { initialKind } = {}) {
       const unlinked = hit && hit.entry.status === 'managed' && promotionGrants[hit.kind].status === 'fixed';
       const reset = replaceId && state.grants.find(g => g.id === replaceId)?.kind !== candidate.kind
         ? resetPreparationForGrant(state.trips, replaceId) : { trips: state.trips, resetCount: 0 };
-      const r = commit({ ...state, grants, promotionGrants, trips: reset.trips }, replaceId
-        ? `휴가를 수정했습니다.${reset.resetCount ? ` 연결된 일정 ${reset.resetCount}건의 준비 체크를 비웠습니다.` : ''}${unlinked ? ' 직접 고친 정기휴가라 진급일 연동을 멈췄습니다.' : ''}` : '휴가를 추가했습니다.');
+      // 종류를 바꿔 저장했으면 다른 휴가를 넣은 것이므로 예상 줄은 그대로 둔다
+      const matched = received && candidate.kind === received.kind;
+      const calculator = matched ? receiveExpected(state.calculator, received.id, candidate.amount) : state.calculator;
+      const r = commit({ ...state, grants, promotionGrants, trips: reset.trips, calculator }, replaceId
+        ? `휴가를 수정했습니다.${reset.resetCount ? ` 연결된 일정 ${reset.resetCount}건의 준비 체크를 비웠습니다.` : ''}${unlinked ? ' 직접 고친 정기휴가라 진급일 연동을 멈췄습니다.' : ''}` : received && !matched ? '휴가를 추가했습니다. 종류가 달라 예상 휴가는 그대로 두었습니다.' : '휴가를 추가했습니다.');
       if (r.ok) closeSheet({ force: true });
       return r;
     },
@@ -638,6 +655,116 @@ function openGrant(id, { initialKind } = {}) {
     },
     onClose: () => closeSheet(),
   }));
+}
+
+/* ---------------- 휴가 계산기 ---------------- */
+
+function saveCalculator(change, message) {
+  const calculator = { ...state.calculator, ...change };
+  const issues = validateCalculator(calculator);
+  if (issues.length) return { ok: false, issues };
+  const r = commit({ ...state, calculator }, message);
+  if (r.ok) closeSheet({ force: true });
+  return r;
+}
+
+/** 계획 넣기(id 없음)·고치기. m은 1년 달력에서 누른 달 */
+function openCalcPlan(id, m = null) {
+  if (viewOnly()) return;
+  refreshCurrentDate();
+  const plan = id ? state.calculator.plans.find((p) => p.id === id) : null;
+  if (id && !plan) { toast('다른 창에서 삭제된 계획입니다.', { error: true }); return; }
+  const now = today.slice(0, 7);
+  const last = scheduleOf().discharge.slice(0, 7);
+  if (m && (m < now || m > last)) { toast(m < now ? '지난 달에는 계획을 넣을 수 없습니다.' : '전역 뒤에는 계획을 넣을 수 없습니다.', { error: true }); return; }
+  const base = plan ? JSON.stringify(plan) : null;
+  const openedOn = today;
+  openSheet((root) => renderCalcPlanForm(root, {
+    getState: () => state, today, plan, month: m ?? (calcMonth >= now && calcMonth <= last ? calcMonth : now),
+    onSave: (next) => {
+      refreshCurrentDate();
+      if (today !== openedOn) return { ok: false, error: '날짜가 바뀌었습니다. 닫고 다시 열어 주세요.' };
+      const stale = staleCheck(state.calculator.plans, id, base);
+      if (stale) return { ok: false, error: stale };
+      const plans = id ? state.calculator.plans.map((p) => (p.id === id ? next : p)) : [...state.calculator.plans, next];
+      const r = saveCalculator({ plans }, id ? '계산기 계획을 고쳤습니다.' : '계산기 계획을 저장했습니다.');
+      if (r.ok) { calcMonth = next.start.slice(0, 7); render(); }
+      return r;
+    },
+    onDelete: (pid) => {
+      const stale = staleCheck(state.calculator.plans, pid, base);
+      return stale ? { ok: false, error: stale } : saveCalculator({ plans: state.calculator.plans.filter((p) => p.id !== pid) }, '계산기 계획을 지웠습니다.');
+    },
+    onOpenPlan: (pid) => switchSheet(() => openCalcPlan(pid)),
+    onClose: () => closeSheet(),
+  }));
+}
+
+function openCalcPerformance() {
+  if (viewOnly()) return;
+  refreshCurrentDate();
+  const saved = state.calculator.performance;
+  const base = JSON.stringify([state.service, saved]);
+  const openedOn = today;
+  openSheet((root) => renderPerformanceForm(root, {
+    calc: calculate(state, today), today, saved,
+    onSave: (performance) => {
+      refreshCurrentDate();
+      if (today !== openedOn) return { ok: false, error: '날짜가 바뀌었습니다. 닫고 다시 열어 오늘 아침 기준으로 넣어 주세요.' };
+      if (JSON.stringify([state.service, state.calculator.performance]) !== base) return { ok: false, error: STALE_EDIT };
+      return saveCalculator({ performance }, performance ? '지금 쓸 수 있는 성과제를 저장했습니다.' : '성과제를 앱이 어림하도록 되돌렸습니다.');
+    },
+    onClose: () => closeSheet(),
+  }));
+}
+
+function openCalcExpected(id) {
+  if (viewOnly()) return;
+  const list = () => state.calculator.expected;
+  const expected = id ? list().find((e) => e.id === id) : null;
+  if (id && !expected) { toast('다른 창에서 삭제된 예상 휴가입니다.', { error: true }); return; }
+  const base = expected ? JSON.stringify(expected) : null;
+  const guarded = (fn) => { const stale = staleCheck(list(), id, base); return stale ? { ok: false, error: stale } : fn(); };
+  openSheet((root) => renderExpectedForm(root, {
+    expected,
+    onSave: (next) => guarded(() => saveCalculator({ expected: id ? list().map((e) => (e.id === id ? next : e)) : [...list(), next] }, '예상 휴가를 저장했습니다.')),
+    onReceived: () => switchSheet(() => openGrant(null, { initialKind: expected.kind, received: expected })),
+    onDelete: () => guarded(() => saveCalculator({ expected: list().filter((e) => e.id !== id) }, '예상 휴가를 지웠습니다.')),
+    onClose: () => closeSheet(),
+  }));
+}
+
+/**
+ * 계산기 계획 → 실제 일정. 확인할 때 최신 기록으로 다시 만들어 미리보기와 다르면 멈춘다 —
+ * 다른 창이 바꾼 기록은 이미 다시 읽혀 lastRaw가 최신이므로 저장 충돌 검사만으로는 잡히지 않는다.
+ */
+function openTransfer(id, notice = null) {
+  if (viewOnly()) return;
+  refreshCurrentDate();
+  const preview = transferPreview(state, id, today);
+  if (!preview) { closeSheet({ force: true }); toast('다른 창에서 삭제된 계획입니다.', { error: true }); return; }
+  openSheet((root) => renderTransferConfirm(root, {
+    preview, notice,
+    onConfirm: () => {
+      refreshCurrentDate();
+      const now = transferPreview(state, id, today);
+      if (now?.key !== preview.key) { openTransfer(id, '그사이 기록이 바뀌었습니다. 내용을 다시 확인해 주세요.'); return { ok: true }; }
+      const { trip } = transferPreview(state, id, today, newId);
+      const calculator = { ...state.calculator, plans: state.calculator.plans.filter((p) => p.id !== id) };
+      const r = commit({ ...state, trips: [...state.trips, trip], calculator }, '실제 일정으로 옮겼습니다. 달력에서 제목과 준비 사항을 고칠 수 있습니다.');
+      if (r.ok) closeSheet({ force: true });
+      return r;
+    },
+    onEdit: () => openCalcPlan(id),
+    onClose: () => closeSheet({ force: true }),
+  }));
+}
+
+function setGrantsMode(next) {
+  grantsMode = next;
+  render();
+  main.querySelector(`[data-testid="grants-mode-${next}"]`)?.focus({ preventScroll: true });
+  document.getElementById('app-scroll').scrollTo(0, 0);
 }
 
 function openVisits() {
@@ -947,6 +1074,27 @@ function setView(next) {
   document.getElementById('app-scroll').scrollTo(0, 0);
 }
 
+/** 보여 줄 달을 바꾸고, 고른 날짜가 그 달 밖이면 오늘 또는 1일로 맞춘다 */
+function showMonth(m) {
+  month = m;
+  if (!selected.startsWith(m)) selected = m === today.slice(0, 7) ? today : `${m}-01`;
+}
+
+function setCalendarMode(next) {
+  calendarMode = next;
+  render();
+  main.querySelector(`[data-testid="cal-mode-${next}"]`)?.focus({ preventScroll: true });
+  const scroller = document.getElementById('app-scroll');
+  scroller.scrollTo(0, 0);
+  // 휴대폰에서는 열두 달이 한 화면보다 길다 — 이번 달이 가려져 있으면 보일 만큼만 내린다
+  const current = main.querySelector('.ymonth.is-current');
+  if (!current) return;
+  const area = scroller.getBoundingClientRect();
+  scroller.scrollTop = Math.max(0, current.getBoundingClientRect().bottom - area.bottom + 12);
+  // 많이 내려가 전환 단추가 화면 밖으로 나갔으면 초점은 눈에 보이는 이번 달로 옮긴다
+  if (document.activeElement.getBoundingClientRect().top < area.top) current.focus({ preventScroll: true });
+}
+
 function openGuide() {
   if (isOpen(sheet)) return;
   openSheet((root) => renderGuide(root, { onClose: () => closeSheet({ force: true }) }), { kind: 'view' });
@@ -1006,22 +1154,32 @@ function render() {
   }
   const balances = calculateBalances(state, today);
   const schedule = scheduleOf();
+  main.classList.toggle('view--year', view === 'calendar' && calendarMode === 'year');
+  main.classList.toggle('view--calc', view === 'grants' && grantsMode === 'calc');
   if (view === 'calendar') {
     renderCalendar(main, {
+      mode: calendarMode,
+      onModeChange: setCalendarMode,
+      onOpenMonth: (m) => { showMonth(m); setCalendarMode('month'); },
+      onYearShift: (delta) => {
+        showMonth(shiftMonth(month, delta * 12)); render();
+        main.querySelector(`[data-year-shift="${delta}"]`)?.focus({ preventScroll: true });
+      },
+      onYearToday: () => { showMonth(today.slice(0, 7)); setCalendarMode('year'); },
       month, state, balances, today, selected, schedule,
       onPerformanceTrip: addPerformanceTrip,
       onSelectDate: (d) => {
         selected = d; month = d.slice(0, 7); render();
         main.querySelector(`[data-date="${d}"]`)?.focus();
       },
-      onMonthChange: (m) => { month = m; if (!selected.startsWith(m)) selected = m === today.slice(0, 7) ? today : `${m}-01`; render(); },
+      onMonthChange: (m) => { showMonth(m); render(); },
       onOpenTrip: openTrip,
       onOpenPlan: ro ? null : openPlan,
       onAddTrip: addTrip,
       onShare: ro ? null : openShare,
       onReceive: () => openReceiveInput(),
       viewOnly: ro,
-      welcome: !ro && state.grants.length === 0 && state.trips.length === 0 ? installInfo() : null,
+      welcome: !ro && state.grants.length === 0 && state.trips.length === 0 && !hasCalculator() ? installInfo() : null,
       onHelp: openGuide,
       onRestore: () => {
         setView('settings');
@@ -1030,8 +1188,21 @@ function render() {
         backupTitle?.scrollIntoView({ block: 'start' });
       },
     });
+  } else if (view === 'grants' && grantsMode === 'calc') {
+    renderCalculator(main, {
+      state, today, month: calcMonth, modeSwitch: grantsModeSwitch('calc', setGrantsMode),
+      onEditService: openService, onAddGrant: (kind) => openGrant(null, { initialKind: kind }),
+      onOpenPlan: (id) => openCalcPlan(id), onNewPlan: (m) => openCalcPlan(null, m), onTransfer: (id) => openTransfer(id),
+      onEditPerformance: openCalcPerformance, onEditExpected: openCalcExpected,
+      onYearShift: (delta) => {
+        calcMonth = shiftMonth(calcMonth, delta * 12); render();
+        main.querySelector(`[data-year-shift="${delta}"]`)?.focus({ preventScroll: true });
+      },
+      onYearToday: () => { calcMonth = today.slice(0, 7); render(); main.querySelector('.year-head__title')?.scrollIntoView({ block: 'nearest' }); },
+    });
   } else if (view === 'grants') {
     renderGrants(main, {
+      modeSwitch: grantsModeSwitch('mine', setGrantsMode),
       state, balances, today, schedule, onEditGrant: openGrant, onAddGrant: () => openGrant(null), onEditVisits: openVisits, onEditMerit: openMerit, onAddMeritPoint: addMeritPoint, onSubtractMeritPoint: subtractMeritPoint, onOpenTrip: openTrip,
       onEditService: openService, onPromoGrant: (kind) => openGrant(null, { initialKind: kind }),
     });
