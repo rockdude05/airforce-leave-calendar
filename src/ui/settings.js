@@ -149,7 +149,7 @@ const OFFLINE_TEXT = {
   failed: ['warn', '오프라인 준비에 실패했습니다. 인터넷이 연결된 상태에서 다시 열어 주세요.'],
 };
 
-function offlineNote(offline) {
+export function offlineNote(offline) {
   const [tone, text] = OFFLINE_TEXT[offline] ?? OFFLINE_TEXT.pending;
   return h('p', { class: `offline-note offline-note--${tone}`, 'data-testid': 'offline-state', 'data-state': offline }, text);
 }

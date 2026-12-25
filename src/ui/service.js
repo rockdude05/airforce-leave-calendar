@@ -1,7 +1,7 @@
 // 복무 일정 화면: 설정의 '내 복무 정보' 입력 시트, 내 휴가의 복무 일정 카드, 진급 정기휴가 안내.
 import { h, fill, issueList, shortDate, weekdayName } from './dom.js';
 import { compareDates, isDateOnly, weekday } from '../domain/dates.js';
-import { computeSchedule, validateService, PERFORMANCE_DAYS } from '../domain/service.js';
+import { computeSchedule, validateService, PERFORMANCE_DAYS, PERFORMANCE_TOTAL } from '../domain/service.js';
 
 export const SERVICE_DATE_LABELS = Object.freeze({
   graduation: '수료일', privateFirst: '일병 진급일', corporal: '상병 진급일', sergeant: '병장 진급일', discharge: '전역일',
@@ -89,12 +89,12 @@ export function renderServiceForm(root, { service, today, onSave, onClose, previ
   function renderDates(focusId) {
     // 입력이 바뀌면 이전 저장 거부의 "날짜 그대로 두고 저장" 대상은 더 이상 맞지 않는다
     if (blocked.length) { blocked = []; refreshIssues(); }
-    const s = previewSchedule(draft, today);
+    let s = previewSchedule(draft, today);
     if (s) {
       const span = spanOf(s);
       if (span !== currentSpan) {
         currentSpan = span;
-        if (draft.lastPerformanceDays !== null) { draft.lastPerformanceDays = null; daysCleared = true; }
+        if (draft.lastPerformanceDays !== null) { draft.lastPerformanceDays = null; daysCleared = true; s = previewSchedule(draft, today); }
       }
     }
     if (!s) {
@@ -140,12 +140,12 @@ export function renderServiceForm(root, { service, today, onSave, onClose, previ
           ? `전역 전까지 ${perfs.length}회 생깁니다. ${upcoming.length ? `앞으로: ${upcoming.slice(0, 4).map((p) => shortDate(p.date)).join(', ')}${upcoming.length > 4 ? ' …' : ''}` : '남은 회차가 없습니다.'}`
           : '전역 전에 다 차는 회차가 없습니다.'),
         last ? h('div', { class: 'svc-last', 'data-testid': 'svc-last' },
-          h('p', { class: 'small' }, `마지막 회차는 전역 전에 다 차지 않습니다 (${shortDate(last.start)}~${shortDate(last.end)}). 받는 일수를 부대에 확인해 입력하세요. `,
-            h('b', null, draft.lastPerformanceDays === null ? '지금: 확인 필요' : draft.lastPerformanceDays === 0 ? '지금: 지급 없음' : `지금: ${draft.lastPerformanceDays}일`)),
+          h('p', { class: 'small' }, `마지막 회차는 전역 전에 다 차지 않습니다 (${shortDate(last.start)}~${shortDate(last.end)}). ${last.auto ? `성과제 총 ${PERFORMANCE_TOTAL}일에 맞춰 ${last.days}일로 계산합니다. 다르게 받으면 직접 넣으세요. ` : last.days === null ? '받는 일수를 부대에 확인해 입력하세요. ' : ''}`,
+            h('b', null, `지금: ${last.days === null ? '확인 필요' : last.days === 0 ? '지급 없음' : `${last.days}일${last.auto ? ' (자동)' : ''}`}`)),
           daysCleared && draft.lastPerformanceDays === null
-            ? h('p', { class: 'form-error', role: 'status', 'data-testid': 'svc-last-reenter' }, '기간이 바뀌어 일수를 다시 입력해 주세요') : null,
+            ? h('p', { class: 'form-error', role: 'status', 'data-testid': 'svc-last-reenter' }, last.auto ? '기간이 바뀌어 직접 넣은 일수를 지우고 자동 계산으로 돌렸습니다' : '기간이 바뀌어 일수를 다시 입력해 주세요') : null,
           h('div', { class: 'field' },
-            h('label', { for: 'svc-last-days' }, '마지막 성과제 일수 (빈칸 = 확인 필요, 0 = 지급 없음)'),
+            h('label', { for: 'svc-last-days' }, `마지막 성과제 일수 (빈칸 = 총 ${PERFORMANCE_TOTAL}일에 맞춤, 0 = 지급 없음)`),
             h('input', { id: 'svc-last-days', type: 'number', inputmode: 'numeric', min: 0, max: 7, step: 1,
               value: draft.lastPerformanceDays ?? '', onChange: (e) => {
                 const v = e.target.value.trim();
@@ -246,7 +246,7 @@ export function serviceCard({ schedule, today, onEdit }) {
         : item('전역', dday(schedule.discharge, today), dotDate(schedule.discharge)),
       nextPromo ? item(`${nextPromo.rank} 진급`, dday(schedule[nextPromo.key], today), dotDate(schedule[nextPromo.key])) : item('다음 진급', '없음'),
       perf ? item('다음 성과제', `${shortDate(perf.date)} (${perf.days}일)`, `${perf.n}회차 · ${dday(perf.date, today)}`)
-        : lastP ? item('전역 전 마지막 성과제', `${shortDate(lastP.end)} (${lastDaysText(lastP.days)})`, `${schedule.performances.length + 1}회차 · ${dday(lastP.end, today)}`)
+        : lastP ? item('전역 전 마지막 성과제', `${shortDate(lastP.end)} (${lastDaysText(lastP.days)})`, `${lastP.n}회차 · ${dday(lastP.end, today)}`)
           : item('다음 성과제', '없음')));
 }
 

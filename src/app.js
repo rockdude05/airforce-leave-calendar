@@ -14,7 +14,7 @@ import { renderCalculator, grantsModeSwitch, renderCalcPlanForm, renderPerforman
 import { calculate, receiveExpected, transferPreview } from './domain/calculator.js';
 import { renderTripEditor } from './ui/trip-editor.js';
 import { renderPlanSheet } from './ui/plan.js';
-import { renderSettings, renderRestoreConfirm } from './ui/settings.js';
+import { renderSettings, renderRestoreConfirm, offlineNote } from './ui/settings.js';
 import { renderGuide } from './ui/guide.js';
 import { renderServiceForm, plainDot, autoGrantPlanKey } from './ui/service.js';
 import { computeSchedule, validateService, findPerformanceTrips } from './domain/service.js';
@@ -675,6 +675,7 @@ function openCalcPlan(id, m = null) {
   const plan = id ? state.calculator.plans.find((p) => p.id === id) : null;
   if (id && !plan) { toast('다른 창에서 삭제된 계획입니다.', { error: true }); return; }
   const now = today.slice(0, 7);
+  if (!state.service) { closeSheet({ force: true }); toast('복무 정보가 없어 계산할 수 없습니다. 입대일을 먼저 입력해 주세요.', { error: true }); return; }
   const last = scheduleOf().discharge.slice(0, 7);
   if (m && (m < now || m > last)) { toast(m < now ? '지난 달에는 계획을 넣을 수 없습니다.' : '전역 뒤에는 계획을 넣을 수 없습니다.', { error: true }); return; }
   const base = plan ? JSON.stringify(plan) : null;
@@ -905,7 +906,7 @@ function saveService(candidate, meta = {}, { keepDates = [] } = {}) {
     if (errs.length) { blocked.push(r.kind); blockedIssues.push(...errs); }
   }
   if (blocked.length) return { ok: false, issues: blockedIssues, blocked };
-  const lastNote = next.lastPerformanceDays !== candidate.lastPerformanceDays ? ' 마지막 성과제 기간이 바뀌어 일수를 다시 확인해 주세요.' : '';
+  const lastNote = next.lastPerformanceDays !== candidate.lastPerformanceDays ? ' 마지막 성과제 기간이 바뀌어 직접 넣은 일수를 지웠습니다. 다시 확인해 주세요.' : '';
   const autoNote = autoGrantMessage(plan.rows, keepDates);
   const r = commit(after, `복무 정보를 저장했습니다.${lastNote}${autoNote ? ` ${autoNote}` : ''}`);
   if (r.ok) closeSheet({ force: true });
@@ -1030,7 +1031,8 @@ function showUpdate(worker) {
 function setOffline(next) {
   if (offlineState === next) return;
   offlineState = next;
-  if (state && view === 'settings') render();
+  // 안내 문구만 바꾼다 — 화면 전체를 다시 그리면 설정에서 입력 중이던 별명이 사라진다
+  if (state && view === 'settings') main.querySelector('[data-testid="offline-state"]')?.replaceWith(offlineNote(next));
 }
 
 function registerServiceWorker() {

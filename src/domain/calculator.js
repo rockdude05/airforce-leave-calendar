@@ -51,11 +51,12 @@ function performanceUnits(state, schedule, today) {
   const base = set ?? (latest ? { asOf: latest.date, remaining: latest.days } : { asOf: today, remaining: 0 });
   const unit = (id, from, days, sourceDate) => ({ id, origin: 'performance', source: 'performance', label: CALC_SOURCE_LABELS.performance, from, to: discharge, used: 0, planned: 0, free: days, sourceDate });
   const later = rounds.filter((r) => r.date > base.asOf);
+  const cut = performances.reduce((n, p, i) => n + (p.date > base.asOf || (!set && p.date === base.asOf) ? p.days - rounds[i].days : 0), 0);
   const units = [unit('base', base.asOf, base.remaining, set ? null : latest?.date ?? null), ...later.map((r) => unit(`round-${r.date}`, r.date, r.days, r.date))];
   // 마지막 덜 찬 회차가 이미 시작된 뒤에 넣은 기준 잔량에는 그 몫도 들어 있다 — 다시 더하지 않는다
   const partialLater = lastPartial !== null && lastPartial.start > base.asOf;
   if (partialLater && lastPartial.days) units.push(unit('last', lastPartial.start, Math.min(lastPartial.days, inclusiveDays(lastPartial.start, discharge)), lastPartial.end));
-  const info = { ...base, estimated: !set && latest !== null, rounds: later.length, roundDays: later.reduce((n, r) => n + r.days, 0), partial: partialLater ? lastPartial.days && units.at(-1).free : 0 };
+  const info = { ...base, cut, estimated: !set && latest !== null, rounds: later.length, roundDays: later.reduce((n, r) => n + r.days, 0), partial: partialLater ? lastPartial.days && units.at(-1).free : 0 };
   return { units, info };
 }
 
@@ -113,8 +114,12 @@ function assign(state, today, plans, include, byLink) {
   const { discharge } = schedule;
   const { units: perfUnits, info } = performanceUnits(state, schedule, today);
   const over = takeRealPerformance(state.trips, perfUnits, info.asOf, byLink);
+  // now: 오늘까지 생긴 것 중 남은 성과제 — 앞으로 갈 실제 일정은 아직 쓰지 않은 것이므로 더한다. 전역한 뒤에는 남은 휴가를 쓸 수 없다
+  const discharged = today > discharge && include === null;
+  if (discharged) for (const u of perfUnits) u.free = 0;
+  info.now = today > discharge ? 0 : perfUnits.reduce((n, u) => n + (u.from <= today ? u.free + u.planned : 0), 0);
   const promo = planPromotionGrants(state, state.service, { today, newId: (p) => `${p}-calc` }).rows;
-  const usable = (u) => ({ ...u, used: 0, planned: 0, free: u.from <= discharge ? u.free : 0 });
+  const usable = (u) => ({ ...u, used: 0, planned: 0, free: u.from <= discharge && !discharged ? u.free : 0 });
   const units = [
     ...grantUnits(state, { today: include === null ? today : FIRST_DAY, discharge }), ...perfUnits,
     ...promo.filter((r) => r.action === 'add').map((r) => usable({ id: r.kind, origin: 'promotion', source: 'regular', label: `${GRANT_KIND_LABELS[r.kind]} 예정`, from: r.planned.availableFrom, to: discharge, free: r.planned.amount })),
@@ -137,7 +142,7 @@ function assign(state, today, plans, include, byLink) {
   for (const { row, source, date } of missed) {
     const u = later.find((x) => x.source === source && x.left > 0 && x.from > date);
     if (u) u.left -= 1;
-    const slot = row.short.find((x) => x.source === source && (x.from === null) === !u);
+    const slot = row.short.find((x) => x.source === source && x.from === (u?.from ?? null));
     if (slot) slot.days += 1; else row.short.push({ source, days: 1, from: u?.from ?? null });
   }
 
@@ -237,13 +242,19 @@ function performanceSourceFor(state, calc, row) {
   return pick?.u.sourceDate ?? null;
 }
 
+/** 미리보기용 임시 id — 백업에서 온 id와 겹치지 않게 한다 */
+function unusedId(state) {
+  const used = new Set(state.trips.flatMap((t) => [t.id, ...t.segments.map((s) => s.id)]));
+  return (p) => { let id = p; while (used.has(id)) id += '-'; return id; };
+}
+
 /**
  * 계산기 계획을 실제 일정으로 만든 결과. 저장하지 않는다. 계산기가 지급 건만으로 배정했으면 그 배정 그대로 쓰고(다른 계획의 배정이 바뀌지 않게),
  * 아니면 지급 건만으로 다시 배정한다. 예상 휴가가 필요하면 reasons에 이유가 남고 trip은 null.
  * key는 미리보기와 저장 직전 결과가 같은지 비교하는 값(만들 때마다 바뀌는 id는 빼고 만든다).
  * @returns {{trip:any|null, takes:{label:string,days:number}[], reasons:string[], issues:any[], key:string}|null}
  */
-export function transferPreview(state, planId, today, makeId = (p) => p) {
+export function transferPreview(state, planId, today, makeId = unusedId(state)) {
   const plan = state.calculator.plans.find((p) => p.id === planId);
   if (!plan || !state.service) return null;
   const before = calculate(state, today);
@@ -265,7 +276,7 @@ export function transferPreview(state, planId, today, makeId = (p) => p) {
     if (source !== 'performance' && !unit) { missing[source] = (missing[source] ?? 0) + 1; continue; }
     if (unit && !settled) unit.free -= 1;
     const label = unit?.label ?? CALC_SOURCE_LABELS.performance;
-    const key = unit?.id ?? 'performance';
+    const key = unit ? `grant:${unit.id}` : 'performance';
     takes.set(key, { label, days: (takes.get(key)?.days ?? 0) + 1 });
     push(unit ? 'leave' : 'performance', date, unit?.id ?? null);
   }

@@ -5,6 +5,8 @@ import { addDays, addMonthsClamped, compareDates, inclusiveDays, isDateOnly, wee
 
 /** 주기(주) → 마지막 숙박 일수 */
 export const PERFORMANCE_DAYS = Object.freeze({ 6: 3, 8: 4, 12: 6 });
+/** 복무 중 성과제 총 일수 (2026-12-25 사용자 확인, OJT 8쪽) */
+export const PERFORMANCE_TOTAL = 43;
 
 const OVERRIDE_KEYS = ['graduation', 'privateFirst', 'corporal', 'sergeant', 'discharge'];
 const ENLIST_MIN = '1950-01-01';
@@ -63,28 +65,39 @@ function effectiveValues(overrides, computed) {
   return { effective, overridden };
 }
 
-/** 성과제 회차·마지막 덜 찬 회차 계산 */
+/**
+ * 성과제 회차·마지막 덜 찬 회차 계산. 마지막 회차 일수를 직접 넣지 않았으면 총 43일에서 다 찬 회차를 뺀 나머지다
+ * (정상 복무면 6·12주 1일, 8주 3일). 나머지가 한 회차 이상이거나 남은 기간에 다 쓸 수 없으면 — 전역일을 고친 경우 — 짐작하지 않고 null.
+ */
 function computePerformances(graduationEffective, dischargeEffective, cycleWeeks, lastPerformanceDays) {
   // 회차 = 수료일 + n·주기 (2026-10-02 사용자 확인: 수료일 다음 날 기준은 하루씩 늦었음)
   const base = graduationEffective;
   const cycleLength = 7 * cycleWeeks;
   const days = PERFORMANCE_DAYS[cycleWeeks];
   const performances = [];
+  let given = 0;
   let lastCompleteDate = null;
+  let count = 0;
   // 안전 상한: 비정상 입력으로 무한 루프 방지
   for (let n = 1; n <= 1000; n += 1) {
     const date = addDays(base, n * cycleLength);
     if (compareDates(date, dischargeEffective) > 0) break;
-    performances.push({ n, date, days });
+    // 총 43일까지만 — 전역일을 늦춰 회차가 더 생겨도 넘지 않는다
+    const own = Math.min(days, PERFORMANCE_TOTAL - given);
+    if (own > 0) performances.push({ n, date, days: own });
+    given += own;
     lastCompleteDate = date;
+    count = n;
   }
 
   const partialStart = addDays(lastCompleteDate ?? base, 1);
+  const rest = PERFORMANCE_TOTAL - given;
   let lastPartial = null;
   if (compareDates(partialStart, dischargeEffective) <= 0) {
     const span = inclusiveDays(partialStart, dischargeEffective);
     if (span >= 1 && span < cycleLength) {
-      lastPartial = { start: partialStart, end: dischargeEffective, days: lastPerformanceDays };
+      const auto = lastPerformanceDays === null && rest < days && rest <= span;
+      lastPartial = { n: count + 1, start: partialStart, end: dischargeEffective, days: auto ? rest : lastPerformanceDays, auto };
     }
   }
 

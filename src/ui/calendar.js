@@ -323,6 +323,6 @@ function serviceDetail(dayMarks, schedule, selected, onPerformanceTrip, trips, o
       h('span', null, h('b', { class: 'svc-mark svc-mark--perf', 'aria-hidden': 'true' }, '성'),
         `마지막 성과제 (${shortDate(last.start)}~${shortDate(last.end)}) · ${last.days === null ? '일수 확인 필요' : last.days === 0 ? '지급 없음' : `${last.days}일`}`),
       perfButton('성과제외박 일정 추가',
-        { n: schedule.performances.length + 1, start: last.days ? addDays(last.end, 1 - last.days) : last.end, days: last.days, sourceDate: last.end, legacyFrom: last.start, legacyThrough: last.end },
+        { n: last.n, start: last.days ? addDays(last.end, 1 - last.days) : last.end, days: last.days, sourceDate: last.end, legacyFrom: last.start, legacyThrough: last.end },
         last.days === null ? '설정 → 내 복무 정보에서 일수를 확인해 입력하면 만들 수 있습니다.' : last.days === 0 ? '지급 없음으로 입력되어 있습니다.' : null)) : null);
 }

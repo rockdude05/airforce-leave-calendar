@@ -79,8 +79,9 @@ function notices(calc, { onEditPerformance, onEditService, onAddGrant }) {
   const p = calc.performance;
   const list = [
     calc.daysLeft === 0 ? h('p', { class: 'notice' }, '전역일이 지났습니다. 날짜가 다르면 복무 정보를 고쳐 주세요.') : null,
-    p.estimated ? item('calc-perf-estimate', `지금 쓸 수 있는 성과제를 ${p.remaining}일로 어림했습니다. 실제와 다르면 고쳐 주세요.`, '일수 입력', onEditPerformance) : null,
+    p.estimated ? item('calc-perf-estimate', `지금 쓸 수 있는 성과제를 ${p.now}일로 어림했습니다. 실제와 다르면 고쳐 주세요.`, '일수 입력', onEditPerformance) : null,
     p.partial === null ? item('calc-partial', '전역 직전 마지막 성과제는 일수를 몰라 뺐습니다. 부대에 확인해 복무 정보에 넣으면 더합니다.', '복무 정보', onEditService) : null,
+    p.cut ? h('p', { class: 'notice', 'data-testid': 'calc-cut' }, `전역일에 걸려 쓸 수 없는 성과제 ${p.cut}일은 뺐습니다. 전역일을 확인해 주세요.`) : null,
     ...calc.missing.map((m) => item('calc-missing', `${m.rank} 정기휴가가 내 휴가에 없습니다. 남은 일수가 있으면 넣어 주세요.`, `${m.rank} 휴가 추가`, () => onAddGrant(m.kind))),
   ].filter(Boolean);
   return list.length ? h('section', { class: 'calc-notices', 'aria-label': '계산 전 확인할 것' }, list) : null;
@@ -206,14 +207,18 @@ export function renderCalcPlanForm(root, { getState, today, plan, month: startMo
     const calc = calculate(getState(), today, [...others(), next]);
     const row = calc.plans.find((r) => r.plan === next);
     const can = spanCapacity(getState(), today, { id, start, end });
-    return { next, calc, row, can, key: JSON.stringify([next, can, calc.free, calc.short, row.short, row.excluded]) };
+    // 저장하면 다른 계획에서 새로 모자라게 되는 날 수 (고칠 때는 지금 저장된 상태와 비교)
+    const own = (r) => r?.short.reduce((n, x) => n + x.days, 0) ?? 0;
+    const saved = calculate(getState(), today);
+    const hurt = calc.plans.reduce((n, r) => n + (r === row ? 0 : Math.max(0, own(r) - own(saved.plans.find((x) => x.plan.id === r.plan.id)))), 0);
+    return { next, calc, row, can, hurt, key: JSON.stringify([next, can, hurt, calc.free, calc.short, row.short, row.excluded]) };
   }
 
   function drawDetail(focus) {
     save.disabled = start === null;
     if (start === null) { fill(detail, h('p', { class: 'muted small' }, '나갈 날과 돌아올 날을 차례로 누르세요.')); return; }
     const total = inclusiveDays(start, end);
-    const { next, calc, row, can, key } = current();
+    const { next, calc, row, can, hurt, key } = current();
     shown = key;
     const leaveDays = counts.regular + counts.other;
     const step = (s, delta, mark, label, off) => h('button', { type: 'button', class: 'step-btn', 'data-step': `${s}${delta}`, 'aria-label': `${SHORT_LABELS[s]} 하루 ${label}`, disabled: off, onClick: () => shift(s, delta) }, mark);
@@ -225,6 +230,7 @@ export function renderCalcPlanForm(root, { getState, today, plan, month: startMo
         h('span', { class: 'calc-steps__ctl' }, step(s, -1, '−', '줄이기', counts[s] === 0), h('output', null, `${counts[s]}일`), step(s, 1, '+', '늘리기', counts[s] === total))))),
       next.parts.length > 1 ? h('p', { class: 'small', 'data-testid': 'calc-order' }, h('b', null, '순서 '), planSegments(next).map((x) => `${SHORT_LABELS[x.source]} ${plainDot(x.start).slice(5)}${x.days > 1 ? `~${plainDot(x.end).slice(5)}` : ''}`).join(' → ')) : null,
       row.short.map((x) => h('p', { class: 'small calc-plan__why' }, shortText(x), '. 그대로 저장할 수는 있습니다.')),
+      hurt > 0 ? h('p', { class: 'small calc-plan__why', 'data-testid': 'calc-hurt' }, `저장하면 다른 계산기 계획에서 ${hurt}일이 모자라게 됩니다.`) : null,
       leaveDays > LEAVE_LIMIT_DAYS ? h('p', { class: 'small muted', 'data-testid': 'calc-leave-limit' }, OJT_GUIDANCE.find((n) => n.id === 'leave-limit').text) : null,
       h('p', { class: 'small', 'data-testid': 'calc-after' }, `저장하면 전역까지 더 쓸 수 있는 휴가 `, h('b', null, `${calc.free}일`)));
     if (focus) (detail.querySelector(`[data-step="${focus}"]:not(:disabled)`) ?? detail.querySelector(`[data-step^="${focus.replace(/-?1$/, '')}"]:not(:disabled)`))?.focus({ preventScroll: true });
@@ -265,7 +271,7 @@ export function renderPerformanceForm(root, { calc, today, saved, onSave, onClos
   numberForm(root, {
     title: '지금 쓸 수 있는 성과제', testId: 'calc-save-perf', onClose,
     body: [h('p', { class: 'small' }, `오늘(${formatDate(today)}) 아침 기준으로 아직 쓰지 않은 성과제 일수를 넣으세요. 오늘 생긴 성과제는 포함하고, 이미 다녀온 날은 뺍니다. 오늘 뒤에 생기는 성과제는 앱이 더합니다.`),
-      h('div', { class: 'field' }, h('label', { for: 'c-perf' }, '남은 성과제 일수'), h('input', { id: 'c-perf', type: 'number', inputmode: 'numeric', min: 0, max: LIMITS.amount, step: 1, value, placeholder: String(p.remaining), onInput: (e) => { value = e.target.value; } })),
+      h('div', { class: 'field' }, h('label', { for: 'c-perf' }, '남은 성과제 일수'), h('input', { id: 'c-perf', type: 'number', inputmode: 'numeric', min: 0, max: LIMITS.amount, step: 1, value, placeholder: String(p.now), onInput: (e) => { value = e.target.value; } })),
       saved ? h('p', { class: 'muted small' }, `지금은 ${koreanDate(saved.asOf)} 아침 ${saved.remaining}일로 넣어 두었습니다. 저장하면 기준일이 오늘로 바뀝니다.`) : null,
       last && last.start > today ? (p.partial ? h('p', { class: 'muted small' }, `전역 직전 마지막 성과제 ${p.partial}일은 따로 더하므로 여기에 넣지 마세요.`) : null)
         : last ? h('p', { class: 'muted small', 'data-testid': 'calc-perf-last' }, '전역 직전 마지막 성과제도 아직 쓰지 않았다면 포함해서 넣으세요.') : null],
