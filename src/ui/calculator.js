@@ -46,16 +46,16 @@ export function renderCalculator(root, { state, today, month, modeSwitch, onEdit
   }
   const drafts = calc.plans.filter((r) => !r.excluded).map((r) => ({ status: 'draft', segments: planSegments(r.plan).map((s) => ({ kind: KIND_OF[s.source], start: s.start, end: s.end })) }));
   fill(root, modeSwitch, title,
-    summarySection(calc),
-    notices(calc, { onEditPerformance, onEditService, onAddGrant }),
-    plansSection(calc, { onOpenPlan, onNewPlan, onTransfer }),
-    yearSection({ month, state, today, schedule: calc.schedule, plans: drafts, openHint: '이 달에 계획 넣기', onOpenMonth: onNewPlan, onYearShift, onYearToday }),
-    h('p', { class: 'legend' },
-      h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--kind band--leave band--draft', 'aria-hidden': 'true' }), '계산기 계획 (점선)'),
-      h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--planned', 'aria-hidden': 'true' }), '실제 계획'),
-      h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--completed', 'aria-hidden': 'true' }), '사용완료'),
-      h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--kind band--performance', 'aria-hidden': 'true' }), '성과제외박')),
-    basisSection(state, calc, today, { onEditPerformance, onEditExpected, onEditService }));
+    h('div', { class: 'grp cols cols--calc' },
+      h('div', { class: 'grp col' }, summarySection(calc), notices(calc, { onEditPerformance, onEditService, onAddGrant })),
+      h('div', { class: 'grp col' }, plansSection(calc, { onOpenPlan, onNewPlan, onTransfer })),
+      h('div', { class: 'grp col col--year' }, yearSection({ month, state, today, schedule: calc.schedule, plans: drafts, openHint: '이 달에 계획 넣기', onOpenMonth: onNewPlan, onYearShift, onYearToday }),
+        h('p', { class: 'legend' },
+          h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--kind band--leave band--draft', 'aria-hidden': 'true' }), '계산기 계획 (점선)'),
+          h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--planned', 'aria-hidden': 'true' }), '실제 계획'),
+          h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--completed', 'aria-hidden': 'true' }), '사용완료'),
+          h('span', { class: 'legend__item' }, h('i', { class: 'swatch swatch--kind band--performance', 'aria-hidden': 'true' }), '성과제외박'))),
+      h('div', { class: 'grp col' }, basisSection(state, calc, today, { onEditPerformance, onEditExpected, onEditService }))));
 }
 
 function summarySection(calc) {

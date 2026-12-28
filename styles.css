@@ -122,7 +122,7 @@ img { display: block; }
   font-weight: 800; font-size: 14px; cursor: pointer;
 }
 .view { display: block; max-width: 560px; margin: 0 auto; padding: 4px 16px 24px; outline: none; }
-.view > section { margin-top: 20px; }
+.view > section, .grp > section { margin-top: 20px; }
 .view-title { display: flex; align-items: center; font-size: 24px; letter-spacing: -0.03em; margin: 12px 0 4px; }
 .section-title { font-size: 17px; margin: 0 0 10px; letter-spacing: -0.02em; }
 .sub-title { font-size: 15px; margin: 16px 0 6px; }
@@ -144,7 +144,7 @@ p { margin: 0 0 8px; }
 @media (min-width: 600px) {
   .tabs { max-width: 560px; margin-inline: auto; border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0; }
 }
-.tabs[hidden] { display: none; }
+.tabs[hidden], .tab[hidden], .rail-brand, .rail-help { display: none; }
 .tab {
   border: 0; background: none; min-height: 44px; font-size: 15px; font-weight: 600; color: var(--slate);
   position: relative; cursor: pointer;
@@ -457,7 +457,8 @@ div.pass__main { cursor: default; }
 .sheet::backdrop { background: rgba(15, 31, 61, 0.55); }
 .sheet > .sheet__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 @media (min-width: 600px) {
-  .sheet { height: auto; max-height: calc(100dvh - 48px); margin-top: 24px; border-radius: 12px; }
+  /* 높이·위치는 보이는 화면(--vvh·--vvt)을 따라간다: iPad 키보드가 시트 아래 단추를 가리지 않게 */
+  .sheet { height: auto; max-height: calc(100dvh - 48px); max-height: calc(var(--vvh, 100dvh) - 48px); margin-top: calc(var(--vvt, 0px) + 24px); border-radius: 12px; }
 }
 .sheet__head {
   position: relative; flex: none; z-index: 2;
@@ -1036,7 +1037,7 @@ p.trip-plan-entry--new { display: block; border-left-color: var(--line); }
 .cal-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 200px; margin: 18px auto 4px; padding: 3px; border-radius: 10px; background: #D8E0EA; }
 .cal-mode__btn { min-height: 44px; border: 0; border-radius: 8px; background: none; color: var(--slate); font-size: 15px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .cal-mode__btn[aria-pressed="true"] { background: var(--card); color: var(--ink); font-weight: 800; box-shadow: inset 0 -3px 0 var(--sky-line), 0 1px 3px rgba(15, 31, 61, 0.25); }
-.view > .year, .view > .cal-mode + .cal-wrap { margin-top: 4px; }
+.grp > .cal-mode + .year, .col--year > .year, .grp > .cal-mode + .cal-wrap { margin-top: 4px; }
 .year-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
 .year-head__title { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.2; margin: 0 8px 0 4px; }
 .year-head__today { margin-left: auto; }
@@ -1164,4 +1165,157 @@ p.trip-plan-entry--new { display: block; border-left-color: var(--line); }
 .calc-takes li + li { border-top: 1px solid var(--line-soft); }
 @media (min-width: 700px) {
   .view--calc { max-width: 900px; padding-inline: 24px; }
+}
+
+/* ================= iPad 배치 (1.10) =================
+   기기 이름이 아니라 창 크기로 고른다 — 회전·화면 분할·창 크기 조절에 그대로 따라간다.
+     700px 미만 또는 높이 500px 미만  → 휴대폰 배치(위 규칙 그대로. 휴대폰 가로도 여기)
+     700px 이상                      → 넓은 배치: 화면 전체 폭, 큰 달력 아래 두 칸, 목록 화면은 두 단
+     900px 이상 + 가로               → 왼쪽 메뉴 + 달력 + 옆 칸. 위쪽 띠와 아래 탭이 쓰던 높이를 달력에 준다 */
+@media (min-width: 700px) and (min-height: 500px) {
+  body {
+    --pad: 20px;
+    --banner-h: 0px;
+    /* 달력이 쓸 수 있는 높이: 화면 − 위쪽 띠(90px) − 아래 탭 */
+    --stage-h: calc(100dvh - 90px - env(safe-area-inset-top) - var(--tab-h) - env(safe-area-inset-bottom) - var(--banner-h));
+  }
+  body:has(.update-banner:not([hidden])) { --banner-h: 60px; }
+  .view, .view--year, .view--calc { max-width: 1480px; padding: 8px var(--pad) 20px; }
+  .topbar { max-width: none; padding-inline: var(--pad); }
+  .tabs { max-width: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+  .tabs::after { border-radius: 0; }
+  .tab { font-size: 17px; }
+  /* 탭을 숨기는 복구 화면은 글만 있으므로 읽기 좋은 폭으로 */
+  body:has(.tabs[hidden]) .view { max-width: 560px; }
+  .sheet { max-width: 640px; }
+
+  /* 한 달 보기: 달력이 위에 크게, 아래에 출타증 | 날짜 상세 */
+  .stage--month { display: grid; grid-template: "main main" auto "brief detail" auto / minmax(0, 1fr) minmax(0, 1fr); gap: 16px var(--pad); align-items: start; }
+  .stage__brief { grid-area: brief; min-width: 0; }
+  .stage > .day-detail { grid-area: detail; min-width: 0; margin-top: 0; }
+  .stage__brief > :first-child { margin-top: 0; }
+  .stage__main { grid-area: main; position: relative; display: flex; flex-direction: column; min-width: 0; height: max(520px, var(--stage-h) - 272px); min-height: min-content; }
+  .stage__main > .cal-mode { position: absolute; z-index: 1; left: 0; top: 0; width: 148px; margin: 0; }
+  .stage__main > .cal-wrap {
+    flex: 1 0 auto; margin-top: 0;
+    display: grid; grid-template: "head head" auto "cal cal" 1fr "legend share" auto / minmax(0, 1fr) auto; column-gap: 16px;
+  }
+  /* 보기 전환 | ‹ 달 › | 오늘을 한 줄에 */
+  .stage__main .cal-head { grid-area: head; grid-template-columns: minmax(152px, 1fr) auto minmax(56px, 1fr); min-height: 50px; margin: 0 0 10px; }
+  .stage__main .cal-head__title { font-size: 22px; }
+  .stage__main .share-row { grid-area: share; align-self: start; display: flex; margin: 10px 0 0; }
+  .stage__main .share-row .btn { width: auto; }
+  .stage__main .legend { grid-area: legend; align-content: center; margin: 10px 2px 0; }
+  /* 낮은 창에서는 마지막 주까지 담을 만큼 달력을 늘리고 앱 본문을 스크롤한다. */
+  .stage__main .cal { grid-area: cal; display: flex; flex-direction: column; min-height: min-content; }
+  .stage__main .cal__row { flex: 1 1 0; }
+  .stage__main .cal__row--head { flex: none; }
+  .stage__main .cal__wd { font-size: 14px; }
+  .stage__main .day { min-height: 0; padding-top: 4px; overflow: hidden; }
+  .stage__main .day__num { font-size: 18px; line-height: 28px; height: 28px; min-width: 28px; flex: none; }
+  .stage__main .day__marks { height: 16px; flex: none; }
+  .stage__main .svc-mark { min-width: 16px; height: 16px; font-size: 11px; }
+  .stage__main .bar { height: 22px; padding: 0 5px; gap: 4px; font-size: 13px; flex: none; }
+  .stage__main .bar__mark { width: 16px; height: 16px; font-size: 11px; }
+  .stage__main .person-bar:not(.person-bar--more) { height: 5px; }
+
+  /* 1년 보기: 열두 달이 남는 높이를 나눠 갖는다 */
+  .stage__main--year { height: calc(var(--stage-h) - 28px); min-height: 520px; }
+  .stage__main--year > .year { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; margin-top: 0; }
+  .stage__main--year .year-head { justify-content: center; min-height: 50px; margin-bottom: 10px; }
+  .stage__main--year .year-head__title { order: 1; margin: 0 8px; font-size: 24px; }
+  .stage__main--year [data-year-shift="1"] { order: 2; }
+  .stage__main--year .year-head__today { position: absolute; right: 0; top: 3px; }
+  .stage__main--year .year-grid { flex: 1 1 auto; grid-template-rows: repeat(3, minmax(auto, 1fr)); }
+  .stage__main--year .ymonth { padding: 6px 10px 7px; }
+  .stage__main--year .ymonth__title { font-size: 17px; line-height: 22px; }
+  .stage__main--year .ymonth__grid { flex: 1 1 auto; max-height: 250px; grid-template-rows: auto repeat(6, minmax(16px, 1fr)); }
+  .stage__main--year .ymonth__wd { line-height: 14px; }
+  .stage__main--year .ymonth__day { height: auto; font-size: 13px; }
+  .stage__main--year .ymonth__foot { margin-top: auto; padding-top: 3px; }
+
+  /* 내 휴가 · 계산기 · 설정: 묶음을 두 단으로 */
+  .cal-mode--wide { float: right; width: 260px; margin: 4px 0 0; }
+  .cal-mode--wide + .view-title { min-height: 50px; }
+  .cols { clear: both; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px var(--pad); align-items: start; padding-top: 8px; }
+  .col { min-width: 0; }
+  .col > :first-child { margin-top: 0; }
+  .cols--mine { grid-template-rows: auto 1fr; }
+  .cols--mine > :nth-child(2) { grid-area: 1 / 2 / span 2; }
+  .cols--calc > :nth-child(3), .cols--calc > :nth-child(4) { grid-column: 1 / -1; }
+  .cols--settings { grid-template-rows: auto auto 1fr; }
+  .cols--settings > :nth-child(3) { grid-area: 1 / 2 / span 3; }
+}
+
+/* 세로에서 첫 실행 안내가 달력 아래로 밀리지 않게: 기록을 넣기 전에는 안내부터 보여 준다 */
+@media (min-width: 700px) and (min-height: 500px) and (orientation: portrait), (min-width: 700px) and (max-width: 899px) and (min-height: 500px) {
+  .stage--month:has(.welcome) { grid-template: "brief" auto "main" auto "detail" auto / minmax(0, 1fr); }
+  .stage--month:has(.welcome) .stage__brief { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--pad); align-items: start; }
+  .stage--month:has(.welcome) .stage__brief > * { margin-top: 0; }
+}
+
+@media (min-width: 900px) and (min-height: 500px) and (orientation: landscape) {
+  body { --rail-w: 96px; --stage-h: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--banner-h)); flex-direction: row; }
+  .app-scroll { min-width: 0; }
+  body:not(:has(.tabs[hidden])) .topbar-band { display: none; }
+  .view, .view--year, .view--calc { padding: calc(16px + env(safe-area-inset-top)) max(var(--pad), env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) var(--pad); }
+
+  /* 왼쪽 메뉴: 위쪽 동체 띠를 세로로 세운 것 — 오른쪽 가장자리에 무늬 도장과 치트라인 */
+  .tabs:not([hidden]) {
+    order: -1; width: var(--rail-w); height: auto;
+    display: flex; flex-direction: column; gap: 6px;
+    padding: calc(16px + env(safe-area-inset-top)) 20px calc(16px + env(safe-area-inset-bottom)) 8px;
+    border: 0; background: linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 100% 97px, linear-gradient(90deg, var(--ink), var(--navy-2));
+  }
+  .tabs::after {
+    left: auto; right: 0; top: 0; bottom: 0; width: 12px; height: auto;
+    background:
+      linear-gradient(168deg, transparent 0 calc(60% - 3px), #fff calc(60% - 3px) 60%, transparent 60%),
+      linear-gradient(168deg, transparent 0 60%, var(--sky) 60%) 0 0 / 5px 100% no-repeat,
+      linear-gradient(168deg, transparent 0 60%, #fff 60%) 5px 0 / 2px 100% no-repeat,
+      linear-gradient(168deg, transparent 0 60%, var(--sky-line) 60%) 7px 0 / 5px 100% no-repeat,
+      var(--camo) 0 0 / 112px 112px;
+  }
+  .rail-brand { display: grid; justify-items: center; gap: 4px; margin-bottom: 14px; color: #fff; font-size: 14px; font-weight: 800; line-height: 1.3; text-align: center; }
+  .rail-brand img { border-radius: 9px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); }
+  .rail-brand small { font-size: 11px; font-weight: 600; color: #C9D6EA; }
+  .tab { min-height: 60px; border-radius: 8px; font-size: 15px; color: #DCE7F6; }
+  .tab[aria-current="page"] { background: #fff; color: var(--ink); }
+  .tab[aria-current="page"]::before { left: 0; right: auto; top: 10px; bottom: 10px; width: 4px; height: auto; background: var(--sky-line); clip-path: none; }
+  .tab:focus-visible, .rail-help:focus-visible { outline-color: #fff; }
+  .rail-help { display: block; margin-top: auto; padding: 0 4px; }
+
+  /* 한 달 보기: 달력은 화면에 붙어 있고 옆 칸이 길면 옆 칸만 흘러간다 */
+  .stage--month { grid-template: "main brief" auto "main detail" 1fr / minmax(0, 1fr) clamp(300px, 29vw, 380px); }
+  .stage__main { position: sticky; top: calc(16px + env(safe-area-inset-top) + var(--banner-h)); height: max(460px, var(--stage-h) - 32px); }
+  .stage__main--year { position: relative; top: auto; min-height: 460px; }
+  .stage__main--year .year-head { margin-bottom: 6px; }
+
+  .cols--calc { grid-template: "a c" auto "b c" auto "d c" 1fr / clamp(300px, 32vw, 400px) minmax(0, 1fr); }
+  .cols--calc > :nth-child(1) { grid-area: a; }
+  .cols--calc > :nth-child(2) { grid-area: b; }
+  .cols--calc > :nth-child(3) { grid-area: c; }
+  .cols--calc > :nth-child(4) { grid-area: d; }
+  .cols--calc .year-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  .toasts { left: var(--rail-w); bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .toasts--alert { bottom: calc(72px + env(safe-area-inset-bottom)); }
+}
+/* 세 단은 한 단이 휴대폰 폭(300px)을 지킬 수 있을 때만 */
+@media (min-width: 1080px) and (min-height: 500px) and (orientation: landscape) {
+  .cols--mine { grid-template: auto / repeat(3, minmax(0, 1fr)); }
+  .cols--mine > :nth-child(2) { grid-area: auto; }
+  .cols--settings { grid-template: "a b c" auto "d d c" 1fr / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr); }
+  .cols--settings > :nth-child(1) { grid-area: a; }
+  .cols--settings > :nth-child(2) { grid-area: b; }
+  .cols--settings > :nth-child(3) { grid-area: c; }
+  .cols--settings > :nth-child(4) { grid-area: d; }
+}
+@media (min-width: 1240px) and (min-height: 500px) and (orientation: landscape) {
+  .cols--calc .year-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+/* 출타증이 놓이는 칸이 300~335px인 창: 날짜(10.24)가 두 줄로 꺾이지 않게 스텁과 날짜 글자를 조금 줄인다 */
+@media (min-width: 700px) and (max-width: 740px) and (min-height: 500px), (min-width: 900px) and (max-width: 1160px) and (min-height: 500px) and (orientation: landscape) {
+  .pass { grid-template-columns: minmax(0, 1fr) 14px 106px; }
+  .pass__route { gap: 6px; font-size: 20px; }
 }

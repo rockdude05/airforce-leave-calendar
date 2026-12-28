@@ -1101,7 +1101,8 @@ function openGuide() {
   if (isOpen(sheet)) return;
   openSheet((root) => renderGuide(root, { onClose: () => closeSheet({ force: true }) }), { kind: 'view' });
 }
-document.getElementById('help-btn')?.addEventListener('click', openGuide);
+// 가로 iPad에서는 위쪽 띠 대신 왼쪽 메뉴의 사용법 단추가 보인다(둘 중 하나만 보임)
+for (const id of ['help-btn', 'rail-help']) document.getElementById(id)?.addEventListener('click', openGuide);
 
 tabs.addEventListener('click', (e) => {
   const btn = /** @type {HTMLElement} */ (e.target).closest('[data-view]');

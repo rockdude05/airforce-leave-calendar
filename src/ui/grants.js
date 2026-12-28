@@ -58,34 +58,37 @@ export function renderGrants(root, { state, balances, today, schedule = null, on
   const cancelled = state.trips.filter((t) => t.status === 'cancelled');
   fill(root, modeSwitch,
     h('h1', { class: 'view-title' }, '내 휴가'),
-    promoButtons(missingPromotionGrants(schedule, state.grants, today), schedule, (kind) => onPromoGrant?.(kind)),
-    summary,
-    serviceCard({ schedule, today, onEdit: onEditService }),
-    h('section', { 'aria-labelledby': 'grants-title' },
-      h('div', { class: 'section-head' },
-        h('h2', { id: 'grants-title', class: 'section-title' }, '보유 휴가'),
-        h('button', { type: 'button', class: 'btn btn--primary btn--small', 'data-testid': 'add-grant', onClick: onAddGrant }, '휴가 추가')),
-      list,
-      linked.size ? h('p', { class: 'muted small auto-grant-note', 'data-testid': 'auto-grant-note' },
-        '‘진급일 연동’은 복무 정보의 진급일부터 쓸 수 있게 앱이 넣은 정기휴가입니다. 진급일을 고치면 시작일이 따라가고, 일수나 날짜를 직접 고치면 연동을 멈춥니다.') : null),
-    h('section', { class: 'visits', 'aria-labelledby': 'visits-title' },
-      h('div', { class: 'section-head' },
-        h('h2', { id: 'visits-title', class: 'section-title' }, '면회외출'),
-        h('button', { type: 'button', class: 'btn btn--ghost btn--small', onClick: onEditVisits }, '시작 횟수 수정')),
-      h('div', { class: 'visit-meter', role: 'img', 'aria-label': `복무 중 ${VISIT_PRINCIPLE_LIMIT}회 중 사용 ${v.baseline + v.used}회, 계획 ${v.planned}회` },
-        Array.from({ length: Math.max(VISIT_PRINCIPLE_LIMIT, v.total) }, (_, i) => {
-          const used = i < v.baseline + v.used;
-          const planned = !used && i < v.total;
-          return h('span', { class: `visit-dot${used ? ' is-used' : ''}${planned ? ' is-planned' : ''}${i >= VISIT_PRINCIPLE_LIMIT ? ' is-over' : ''}` });
-        })),
-      h('p', { class: 'small' },
-        `앱 시작 전 ${v.baseline}회 (${formatDate(state.settings.visitBaselineAsOf, { weekday: false, year: true })} 기준) + 사용완료 ${v.used}회 + 계획 ${v.planned}회 = ${v.total}회 / 복무 중 총 ${VISIT_PRINCIPLE_LIMIT}회`),
-      h('p', { class: 'small', 'data-testid': 'outing-month' }, `이번 달 외출 ${outingsInMonth(state.trips, today.slice(0, 7))}회 / 한 달 ${OUTING_MONTHLY_LIMIT}회 (남은 횟수는 다음 달로 넘어가지 않음)`),
-      h('p', { class: 'muted small' }, '면회외출은 복무 중 총 7회입니다(3개월 주기 없음). 방문자 정보는 기록하지 않습니다.')),
-    meritSection(state.merit, onEditMerit, onAddMeritPoint, onSubtractMeritPoint),
-    cancelled.length ? h('section', { 'aria-labelledby': 'cancelled-title' },
-      h('h2', { id: 'cancelled-title', class: 'section-title' }, '취소한 일정'),
-      h('ul', { class: 'trip-list' }, cancelled.map((t) => tripCard(t, grantById, onOpenTrip)))) : null);
+    h('div', { class: 'grp cols cols--mine' }, h('div', { class: 'grp col' },
+        promoButtons(missingPromotionGrants(schedule, state.grants, today), schedule, (kind) => onPromoGrant?.(kind)),
+        summary,
+        serviceCard({ schedule, today, onEdit: onEditService })),
+      h('div', { class: 'grp col' },
+        h('section', { 'aria-labelledby': 'grants-title' },
+          h('div', { class: 'section-head' },
+            h('h2', { id: 'grants-title', class: 'section-title' }, '보유 휴가'),
+            h('button', { type: 'button', class: 'btn btn--primary btn--small', 'data-testid': 'add-grant', onClick: onAddGrant }, '휴가 추가')),
+          list,
+          linked.size ? h('p', { class: 'muted small auto-grant-note', 'data-testid': 'auto-grant-note' },
+            '‘진급일 연동’은 복무 정보의 진급일부터 쓸 수 있게 앱이 넣은 정기휴가입니다. 진급일을 고치면 시작일이 따라가고, 일수나 날짜를 직접 고치면 연동을 멈춥니다.') : null)),
+      h('div', { class: 'grp col' },
+        h('section', { class: 'visits', 'aria-labelledby': 'visits-title' },
+          h('div', { class: 'section-head' },
+            h('h2', { id: 'visits-title', class: 'section-title' }, '면회외출'),
+            h('button', { type: 'button', class: 'btn btn--ghost btn--small', onClick: onEditVisits }, '시작 횟수 수정')),
+          h('div', { class: 'visit-meter', role: 'img', 'aria-label': `복무 중 ${VISIT_PRINCIPLE_LIMIT}회 중 사용 ${v.baseline + v.used}회, 계획 ${v.planned}회` },
+            Array.from({ length: Math.max(VISIT_PRINCIPLE_LIMIT, v.total) }, (_, i) => {
+              const used = i < v.baseline + v.used;
+              const planned = !used && i < v.total;
+              return h('span', { class: `visit-dot${used ? ' is-used' : ''}${planned ? ' is-planned' : ''}${i >= VISIT_PRINCIPLE_LIMIT ? ' is-over' : ''}` });
+            })),
+          h('p', { class: 'small' },
+            `앱 시작 전 ${v.baseline}회 (${formatDate(state.settings.visitBaselineAsOf, { weekday: false, year: true })} 기준) + 사용완료 ${v.used}회 + 계획 ${v.planned}회 = ${v.total}회 / 복무 중 총 ${VISIT_PRINCIPLE_LIMIT}회`),
+          h('p', { class: 'small', 'data-testid': 'outing-month' }, `이번 달 외출 ${outingsInMonth(state.trips, today.slice(0, 7))}회 / 한 달 ${OUTING_MONTHLY_LIMIT}회 (남은 횟수는 다음 달로 넘어가지 않음)`),
+          h('p', { class: 'muted small' }, '면회외출은 복무 중 총 7회입니다(3개월 주기 없음). 방문자 정보는 기록하지 않습니다.')),
+        meritSection(state.merit, onEditMerit, onAddMeritPoint, onSubtractMeritPoint),
+        cancelled.length ? h('section', { 'aria-labelledby': 'cancelled-title' },
+          h('h2', { id: 'cancelled-title', class: 'section-title' }, '취소한 일정'),
+          h('ul', { class: 'trip-list' }, cancelled.map((t) => tripCard(t, grantById, onOpenTrip)))) : null)));
 }
 
 /** 올해가 아닌 날짜는 연도를 붙인다(예: 진급일 연동 병장 휴가 2027년 6월 1일) */

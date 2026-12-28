@@ -68,7 +68,7 @@ function pass({ state, balances, today, onOpenTrip, onAddTrip, onOpenPlan }) {
       h('strong', { class: 'pass__title pass__title--empty' }, state.grants.length ? '계획한 출타가 없습니다' : '보유 휴가부터 입력하세요'),
       // 일반 일정의 입구는 날짜 상세의 '이 날부터 일정 추가' 하나로 둔다(같은 단추가 두 곳에 있던 것을 정리)
       state.grants.length
-        ? h('span', { class: 'pass__hint' }, "날짜를 고른 뒤 아래 '이 날부터 일정 추가'를 누르세요")
+        ? h('span', { class: 'pass__hint' }, "달력에서 날짜를 고른 뒤 '이 날부터 일정 추가'를 누르세요")
         : h('button', { type: 'button', class: 'btn btn--small btn--ghost', onClick: () => onAddTrip() }, '내 휴가 입력'));
   }
   return [h('section', { class: 'pass', 'aria-label': '출타증 요약' },
@@ -102,8 +102,8 @@ export function renderCalendar(root, opts) {
   const viewOnly = opts.viewOnly === true;
   if (opts.mode === 'year') {
     // 1년 보기: 출타증·날짜 상세·공유 단추를 빼고 달력부터 보여 준다. 편집은 한 달 보기에서만 한다.
-    fill(root, viewOnly ? viewOnlyNote(state) : null, modeSwitch(opts),
-      yearSection(opts), legend(Boolean(opts.schedule) && !viewOnly, (state.received ?? []).length > 0, viewOnly, true));
+    fill(root, viewOnly ? viewOnlyNote(state) : null, h('div', { class: 'grp stage__main stage__main--year' }, modeSwitch(opts),
+      yearSection(opts), legend(Boolean(opts.schedule) && !viewOnly, (state.received ?? []).length > 0, viewOnly, true)));
     return;
   }
   const cells = monthGrid(month);
@@ -170,13 +170,12 @@ export function renderCalendar(root, opts) {
     grid.append(row);
   }
 
-  fill(root,
-    viewOnly ? viewOnlyNote(state) : pass(opts),
-    opts.welcome ? welcome(opts) : null,
-    modeSwitch(opts),
-    h('section', { class: 'cal-wrap', 'aria-label': '월간 달력' }, head, shareRow(opts), grid, legend(Boolean(opts.schedule) && !viewOnly, (state.received ?? []).length > 0, viewOnly)),
-    dayDetail(opts, grantById, marks.get(selected) ?? [], people.get(selected) ?? [], byDate.get(selected) ?? []),
-  );
+  // 묶음(grp)은 휴대폰에서는 위에서 아래로 그냥 이어지고, iPad에서는 CSS가 달력과 옆 칸으로 나눠 놓는다.
+  fill(root, h('div', { class: 'grp stage stage--month' },
+    h('div', { class: 'grp stage__brief' }, viewOnly ? viewOnlyNote(state) : pass(opts), opts.welcome ? welcome(opts) : null),
+    h('div', { class: 'grp stage__main' }, modeSwitch(opts),
+      h('section', { class: 'cal-wrap', 'aria-label': '월간 달력' }, head, shareRow(opts), grid, legend(Boolean(opts.schedule) && !viewOnly, (state.received ?? []).length > 0, viewOnly))),
+    dayDetail(opts, grantById, marks.get(selected) ?? [], people.get(selected) ?? [], byDate.get(selected) ?? [])));
 }
 
 /** 한 달 / 1년 전환 */
@@ -291,7 +290,7 @@ function welcome({ welcome: w, onHelp, onRestore }) {
     h('ol', { class: 'rules' },
       h('li', null, '아이폰은 Safari, 안드로이드는 Chrome으로 열고 홈 화면에 추가하세요.'),
       h('li', null, '같은 아이폰의 Safari나 다른 휴대폰에 기록이 있다면 새로 입력하기 전에 백업 파일로 복원하세요.'),
-      h('li', null, '기존 기록이 없다면 아래 "내 휴가" 탭에서 지금 남은 휴가를 입력하세요.')),
+      h('li', null, '기존 기록이 없다면 "내 휴가" 탭에서 지금 남은 휴가를 입력하세요.')),
     h('div', { class: 'btn-row' },
       h('button', { type: 'button', class: 'btn btn--ghost btn--small', onClick: onHelp }, '사용법 보기'),
       h('button', { type: 'button', class: 'btn btn--ghost btn--small', onClick: onRestore },
