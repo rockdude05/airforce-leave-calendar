@@ -7,6 +7,8 @@ import { addDays, addMonthsClamped, compareDates, inclusiveDays, isDateOnly, wee
 export const PERFORMANCE_DAYS = Object.freeze({ 6: 3, 8: 4, 12: 6 });
 /** 복무 중 성과제 총 일수 (2026-12-25 사용자 확인, OJT 8쪽) */
 export const PERFORMANCE_TOTAL = 43;
+/** 마지막 덜 찬 회차에 직접 넣을 수 있는 최대 일수 */
+export const LAST_PERFORMANCE_MAX = 7;
 
 const OVERRIDE_KEYS = ['graduation', 'privateFirst', 'corporal', 'sergeant', 'discharge'];
 const ENLIST_MIN = '1950-01-01';
@@ -170,7 +172,7 @@ export function validateService(service) {
   }
 
   if (service.lastPerformanceDays !== null
-    && !(Number.isInteger(service.lastPerformanceDays) && service.lastPerformanceDays >= 0 && service.lastPerformanceDays <= 7)) {
+    && !(Number.isInteger(service.lastPerformanceDays) && service.lastPerformanceDays >= 0 && service.lastPerformanceDays <= LAST_PERFORMANCE_MAX)) {
     out.push(err('SERVICE_LAST_DAYS', '마지막 성과제 일수는 0~7 사이의 정수 또는 모름이어야 합니다.', 'lastPerformanceDays'));
   }
 

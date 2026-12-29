@@ -19,9 +19,7 @@ export function renderSettings(root, { state, today, onEditService, onExport, on
   });
   fill(root, 
     h('h1', { class: 'view-title' }, '설정'),
-    update.waiting ? h('section', { class: 'notice notice--update', role: 'status' },
-      h('p', null, '새 버전이 준비되었습니다. 작성 중인 내용이 없을 때 적용하세요.'),
-      h('button', { type: 'button', class: 'btn btn--primary btn--small', onClick: update.apply }, '새 버전 적용')) : null,
+    update.waiting ? updateNote(update.apply) : null,
     h('div', { class: 'grp cols cols--settings' }, h('div', { class: 'grp col' },
         viewOnly ? null : serviceSection(state.service, today, onEditService),
         h('section', { 'aria-labelledby': 'backup-title' },
@@ -116,7 +114,7 @@ export function renderRestoreConfirm(root, { current, incoming, fromVersion, iss
   } }, '이 파일로 덮어쓰기');
   const lost = current.service && !incoming.service ? current.service : null;
   const lostReceived = (current.received ?? []).length && !(incoming.received ?? []).length ? (current.received ?? []).length : 0;
-  const count = (s) => `휴가 ${s.grants.length}건 · 일정 ${s.trips.length}건 (취소 ${s.trips.filter((t) => t.status === 'cancelled').length}) · 면회외출 시작 ${s.settings.visitBaselineCount}회 · 가점 ${s.merit.points}점 · 받은 일정 ${(s.received ?? []).length}명 · 계산기 계획 ${s.calculator.plans.length}건 · 예상 휴가 ${s.calculator.expected.length}건`;
+  const count = (s) => `휴가 ${s.grants.length}건 · 일정 ${s.trips.length}건 (취소 ${s.trips.filter((t) => t.status === 'cancelled').length}) · 면회외출 시작 ${s.settings.visitBaselineCount}회 · 가점 ${s.merit.points}점 · 받은 일정 ${(s.received ?? []).length}명 · 계산기 계획 ${s.calculator.plans.length}건 · 예상 휴가 ${s.calculator.expected.length}건 · 남은 성과제 ${s.calculator.performance ? `${formatDate(s.calculator.performance.asOf, { weekday: false, year: true })} 기준 ${s.calculator.performance.remaining}일` : '입력 없음'}`;
   const calcSize = (s) => s.calculator.plans.length + s.calculator.expected.length + (s.calculator.performance ? 1 : 0);
   fill(root, 
     h('header', { class: 'sheet__head' }, h('h2', null, '백업에서 복원'),
@@ -133,7 +131,7 @@ export function renderRestoreConfirm(root, { current, incoming, fromVersion, iss
       fromVersion < 6 && current.trips.some(t => t.preparation.length) ? h('p', { class: 'issue issue--warning', 'data-testid': 'restore-preparation-warning' },
         '이 백업에는 출타 준비 체크가 없습니다. 복원하면 현재 준비 체크가 모두 지워지고 빈 체크로 시작합니다.') : null,
       calcSize(current) && !calcSize(incoming) ? h('p', { class: 'issue issue--warning', 'data-testid': 'restore-calculator-warning' },
-        '이 백업에는 휴가 계산기 기록이 없어 지금 계산기 계획과 예상 휴가가 지워집니다') : null,
+        '이 백업에는 휴가 계산기 기록이 없어 지금 계산기 계획과 예상 휴가, 직접 넣은 남은 성과제가 지워집니다') : null,
       lostReceived ? h('p', { class: 'issue issue--warning', 'data-testid': 'restore-received-warning' },
         `이 백업에는 받은 일정이 없어 지금 받은 일정 ${lostReceived}명이 지워집니다. 필요하면 나중에 다시 받으세요`) : null,
       h('p', { class: 'small' }, '복원하면 지금 기록이 백업 파일 내용으로 바뀝니다. 먼저 지금 기록을 받아 두세요.'),
@@ -152,6 +150,12 @@ const OFFLINE_TEXT = {
   unsupported: ['warn', '이 브라우저는 오프라인 실행을 지원하지 않습니다. Safari 또는 Chrome으로 열어 주세요.'],
   failed: ['warn', '오프라인 준비에 실패했습니다. 인터넷이 연결된 상태에서 다시 열어 주세요.'],
 };
+
+export function updateNote(apply) {
+  return h('section', { class: 'notice notice--update', role: 'status', 'data-testid': 'update-note' },
+    h('p', null, '새 버전이 준비되었습니다. 작성 중인 내용이 없을 때 적용하세요.'),
+    h('button', { type: 'button', class: 'btn btn--primary btn--small', onClick: apply }, '새 버전 적용'));
+}
 
 export function offlineNote(offline) {
   const [tone, text] = OFFLINE_TEXT[offline] ?? OFFLINE_TEXT.pending;
@@ -181,6 +185,7 @@ function receivedSection(received, { onRenameReceived, onRemoveReceived, viewOnl
     const showEdit = () => {
       errorBox.replaceChildren();
       const input = h('input', { type: 'text', value: e.nickname, maxlength: NICKNAME_LIMIT, 'aria-label': '새 별명', 'data-testid': `received-nickname-${e.senderId}` });
+      input.defaultValue = e.nickname; // 고쳤는지 비교하는 기준
       fill(actions, input,
         h('button', { type: 'button', class: 'btn btn--primary btn--small', 'data-testid': `received-rename-save-${e.senderId}`, onClick: () => {
           const r = onRenameReceived?.(e.senderId, input.value);

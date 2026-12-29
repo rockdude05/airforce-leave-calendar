@@ -118,11 +118,16 @@ function dayLabel(date) {
   return `${m}/${d}(${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
 }
 
+/** 휴가·성과제외박이 있으면 휴가 계획서, 외출·면회외출 단독이면 외출 계획서 */
+export function planLabel(trip) {
+  return trip.segments.some((s) => s.kind === 'leave' || s.kind === 'performance') ? '휴가 계획서' : '외출 계획서';
+}
+
 /** 복사용 글. 휴가계획서 양식에 옮겨 적거나 메모에 붙여넣는 용도. */
 export function planText(trip, plan = trip.plan) {
   const { start, end } = tripDates(trip);
   const days = planDays(trip);
-  const lines = [`[휴가 계획서] ${trip.title}`];
+  const lines = [`[${planLabel(trip)}] ${trip.title}`];
   if (start && end) lines.push(`기간: ${dayLabel(start)}${start === end ? '' : ` ~ ${dayLabel(end)}`}${days.length ? ` · ${days.length}일` : ''}`);
   const p = plan ?? emptyPlan();
   const info = [['행선지', p.destination], ['비상 연락처', p.contact], ['동행', p.companions], ['이동', p.route]].filter(([, v]) => v && v.trim());

@@ -1,6 +1,6 @@
 import { h, fill, formatDate, issueList } from './dom.js';
 import { compareDates } from '../domain/dates.js';
-import { GRANT_KINDS, GRANT_KIND_LABELS, REGULAR_GUIDE, VISIT_PRINCIPLE_LIMIT, OUTING_MONTHLY_LIMIT, MERIT_POINTS_MAX, MERIT_PER_DAY_MAX, newId } from '../domain/model.js';
+import { GRANT_KINDS, GRANT_KIND_LABELS, REGULAR_GUIDE, VISIT_PRINCIPLE_LIMIT, OUTING_MONTHLY_LIMIT, MERIT_CONVERT_MAX_DAYS, MERIT_POINTS_MAX, MERIT_PER_DAY_MAX, newId } from '../domain/model.js';
 import { LIMITS, VISIT_BASELINE_MAX, outingsInMonth } from '../domain/validation.js';
 import { OJT_GUIDANCE, OJT_NOTICE } from '../domain/ojt-guidance.js';
 import { meritPreview } from '../domain/merit.js';
@@ -111,7 +111,8 @@ export function renderGrantForm(root, { grant, today, usage, initialKind, initia
   const startKind = initialKind && GRANT_KINDS.includes(initialKind) ? initialKind : 'regular-private-first';
   const draft = grant ? { ...grant } : { id: newId('g'), kind: startKind, label: GRANT_KIND_LABELS[startKind], amount: initialAmount, balanceAsOf: today, availableFrom: null, expiresOn: null };
   const pristine = JSON.stringify(draft);
-  let labelTouched = !isNew;
+  // 이름이 종류의 기본 이름 그대로면 종류를 바꿀 때 따라 바꾼다 — '포상'이라는 이름의 정기휴가가 남지 않게
+  let labelTouched = !isNew && grant.label !== GRANT_KIND_LABELS[grant.kind];
   let error = '';
   let issues = [];
   const out = h('div', { class: 'issue-box' });
@@ -251,7 +252,7 @@ export function renderMeritForm(root, { merit, onSave, onClose }) {
   });
   const showPreview = () => {
     const p = meritPreview(candidate());
-    preview.textContent = !p ? '' : p.days > 0
+    preview.textContent = !p ? '' : p.days > MERIT_CONVERT_MAX_DAYS ? `한 번에 ${MERIT_CONVERT_MAX_DAYS}일까지만 바꿀 수 있습니다. 숫자를 확인해 주세요.` : p.days > 0
       ? `저장하면 포상휴가 ${p.days}일이 추가되고 가점 ${p.remaining}점이 남습니다.`
       : `다음 포상까지 ${p.toNext}점`;
   };

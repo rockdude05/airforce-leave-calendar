@@ -13,12 +13,17 @@ import { ISSUE_TOPIC } from '../feedback.js';
  * @param {HTMLElement} root
  * @param {{state:any,today:string,trip:any|null,startDate?:string,
  *   draft?:{kind:string,grantId:string|null,start:string,end:string,title?:string},
- *   onSave:(trip:any, replaceId:string|null, opts:{confirmed:boolean})=>{ok:boolean,issues?:any[],error?:string},
+ *   onSave:(trip:any, replaceId:string|null, opts:{confirmed:string|null})=>{ok:boolean,issues?:any[],error?:string},
+ *   latestState?:()=>any,
  *   onDelete:(id:string)=>{ok:boolean,error?:string}, onClose:()=>void}} opts
  * @returns {{isDirty:()=>boolean,refreshDate:()=>void}}
  */
+/** 경고 묶음을 구분하는 값. 확인한 경고와 저장할 때의 경고가 같은지 비교한다 */
+export const warningKey = (issues) => JSON.stringify(issues.filter((i) => i.severity === 'warning').map((i) => [i.code, i.message]));
+
 export function renderTripEditor(root, opts) {
-  const { state, today } = opts;
+  const { today } = opts;
+  let { state } = opts;
   const isNew = !opts.trip;
   const original = opts.trip ? structuredClone(opts.trip) : null;
   const draft = opts.trip ? structuredClone(opts.trip) : opts.draft ? tripFromDraft(opts.draft) : newTrip(state, today, opts.startDate ?? today);
@@ -26,11 +31,13 @@ export function renderTripEditor(root, opts) {
   let preparationBasis = preparationContext(draft.segments)?.basis ?? null;
   let attempted = false;
   let confirmWarnings = false;
+  /** 체크할 때 보이던 경고. 다른 경고로 바뀌면 다시 확인받는다 */
+  let shownWarnings = '';
   let saveError = '';
   /** 빠른 동작(사용완료·취소·되돌리기)이 거부됐을 때 그 결과. 다음 입력에서 지운다. */
   let quickIssues = null;
   // 후급 확인은 그 당시 일정 구성에 대한 것이다. 날짜·휴가 구성이 바뀌면 '확인 필요'로 되돌린다.
-  const originalSegments = original ? JSON.stringify(original.segments) : null;
+  let assessedSegments = original ? JSON.stringify(original.segments) : null;
   let transportReset = false;
 
   const titleId = 'trip-editor-title';
@@ -197,7 +204,7 @@ export function renderTripEditor(root, opts) {
     if (!show) { transportBox.replaceChildren(); return; }
     const tr = draft.transport;
     const radio = (value, label) => h('label', { class: 'choice' },
-      h('input', { type: 'radio', name: 'assessment', value, checked: tr.assessment === value, onChange: () => { tr.assessment = value; update(); } }),
+      h('input', { type: 'radio', name: 'assessment', value, checked: tr.assessment === value, onChange: () => { tr.assessment = value; assessedSegments = JSON.stringify(draft.segments); transportReset = false; transportBox.querySelector('[data-testid="transport-reset"]')?.remove(); update(); } }),
       h('span', null, label));
     fill(transportBox, h('fieldset', { class: 'transport' },
       h('legend', null, '후급(교통비) 기록'),
@@ -232,14 +239,13 @@ export function renderTripEditor(root, opts) {
     opts.onRefreshDate?.();
     syncPreparation();
     if (!keepQuick) quickIssues = null;
-    if (!transportReset && originalSegments && original.transport.assessment !== 'unknown'
-      && JSON.stringify(draft.segments) !== originalSegments) {
+    if (draft.transport.assessment !== 'unknown' && assessedSegments !== null && JSON.stringify(draft.segments) !== assessedSegments) {
       transportReset = true;
       draft.transport.assessment = 'unknown';
       lastTransportVisible = null; // 후급 영역을 다시 그린다
     }
     refreshSegmentMeta();
-    const leaveDays = draft.segments
+    const leaveDays = draft.status === 'cancelled' ? 0 : draft.segments
       .filter((s) => s.kind === 'leave' && isDateOnly(s.start) && isDateOnly(s.end) && compareDates(s.end, s.start) >= 0)
       .reduce((n, s) => n + inclusiveDays(s.start, s.end), 0);
     // 어느 휴가에서 며칠 빠지는지 이름으로 보여 준다 — 제목만 '포상휴가'로 쓰고 다른 휴가가 선택된 채 저장되는 일을 막는다
@@ -252,7 +258,9 @@ export function renderTripEditor(root, opts) {
       h('span', { class: 'muted small' }, draft.status === 'planned' ? '계획으로 저장하면 그 휴가의 계획 후 잔여에서 빠집니다. 다녀온 뒤 사용완료로 바꾸면 같은 일수가 계획에서 사용으로 옮겨집니다.' : draft.status === 'completed' ? '사용완료로 저장하면 그 휴가의 사용 후 잔여에서 빠집니다.' : '취소된 일정은 차감하지 않습니다.'));
     const issues = quickIssues ?? currentIssues();
     const warnings = issues.filter((i) => i.severity === 'warning');
-    if (!warnings.length) confirmWarnings = false;
+    const key = warningKey(issues);
+    if (key !== shownWarnings) confirmWarnings = false;
+    shownWarnings = key;
     fill(issueBox,
       ...[issueList(issues, { id: 'trip-issues', onAsk: (code) => {
         const rule = ISSUE_TOPIC[code];
@@ -286,8 +294,9 @@ export function renderTripEditor(root, opts) {
       && !window.confirm('수정 중인 내용은 저장되지 않고 상태만 바뀝니다. 계속할까요? (수정 내용까지 저장하려면 위 상태를 고른 뒤 \'변경 저장\'을 누르세요)')) return;
     if (!statusOverride) attempted = true;
     const candidate = statusOverride ? { ...original, status: statusOverride } : normalized();
-    const result = opts.onSave(candidate, original?.id ?? null, { confirmed: confirmWarnings });
+    const result = opts.onSave(candidate, original?.id ?? null, { confirmed: confirmWarnings ? shownWarnings : null });
     if (result.ok) return;
+    state = opts.latestState?.() ?? state; // 다른 창이 바꾼 기록으로 다시 검사해 보여 준다
     if (result.error) saveError = result.error;
     // 빠른 동작의 오류·경고는 편집 초안이 아니라 실제로 검사한 후보 기준으로 보여준다.
     quickIssues = statusOverride ? (result.issues ?? []) : null;

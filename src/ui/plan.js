@@ -2,13 +2,10 @@ import { h, fill, formatDate, shortDate } from './dom.js';
 import { compareDates } from '../domain/dates.js';
 import { tripDates, newId } from '../domain/model.js';
 import {
-  PLAN_LIMITS, emptyPlan, normalizePlan, validatePlan, groupPlanItems, planDays, planSummary, planText, isPlanTime,
+  PLAN_LIMITS, emptyPlan, normalizePlan, validatePlan, groupPlanItems, planDays, planLabel, planSummary, planText, isPlanTime,
 } from '../domain/vacation-plan.js';
 
-/** 휴가·성과제외박이 있으면 휴가 계획서, 외출·면회외출 단독이면 외출 계획서 */
-export function planLabel(trip) {
-  return trip.segments.some((s) => s.kind === 'leave' || s.kind === 'performance') ? '휴가 계획서' : '외출 계획서';
-}
+export { planLabel };
 
 /** 카드·편집기 한 줄 요약 */
 export function planSummaryText(trip) {

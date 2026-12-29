@@ -3,7 +3,7 @@
 import { addDays, inclusiveDays, koreanDate } from './dates.js';
 import { CALC_SOURCES, CALC_SOURCE_LABELS, GRANT_KIND_LABELS, emptyTransport, planDays, planEnd } from './model.js';
 import { grantWindow, isActiveTrip, allocationByGrant } from './balances.js';
-import { computeSchedule, PERFORMANCE_DAYS } from './service.js';
+import { computeSchedule, LAST_PERFORMANCE_MAX, PERFORMANCE_DAYS, PERFORMANCE_TOTAL } from './service.js';
 import { planPromotionGrants } from './promotion.js';
 import { validateTrip } from './validation.js';
 
@@ -11,6 +11,8 @@ const FIRST_DAY = '0001-01-01';
 const sourceOfKind = (kind) => (kind.startsWith('regular') ? 'regular' : 'other');
 const min = (a, b) => (a < b ? a : b);
 const max = (a, b) => (a > b ? a : b);
+
+const problem = (code, message) => [{ code, message, severity: 'error' }];
 
 /** [{source, date}] — 계획을 하루씩 펼친다 */
 function planDates(plan) {
@@ -39,37 +41,100 @@ function grantUnits(state, { today, discharge }) {
   });
 }
 
+/** 전역일에 걸려 잘린 뒤의 회차들과 마지막 덜 찬 회차 */
+function performanceRounds({ performances, lastPartial, discharge }) {
+  const rounds = performances.map((p) => ({ date: p.date, days: Math.min(p.days, inclusiveDays(p.date, discharge)), cut: Math.max(0, p.days - inclusiveDays(p.date, discharge)) }));
+  const last = lastPartial && { start: lastPartial.start, end: lastPartial.end, days: lastPartial.days && Math.min(lastPartial.days, inclusiveDays(lastPartial.start, discharge)) };
+  return { rounds, last };
+}
+
+/** 그날까지 생긴 성과제. days: 아는 만큼, limit: 남은 일수로 넣을 수 있는 최대(마지막 회차 일수를 모르면 그 기간에 받을 수 있는 최대까지, 총 43일 안에서) */
+function performanceGiven({ rounds, last }, date) {
+  const full = rounds.reduce((n, r) => n + (r.date <= date ? r.days : 0), 0);
+  if (!last || last.start > date) return { days: full, limit: full };
+  return last.days === null ? { days: full, limit: Math.max(full, Math.min(PERFORMANCE_TOTAL, full + Math.min(LAST_PERFORMANCE_MAX, inclusiveDays(last.start, last.end)))) } : { days: full + last.days, limit: full + last.days };
+}
+
+/** 지금 쓸 수 있는 성과제로 넣을 수 있는 최대 일수 */
+export const performanceLimit = (state, date) => performanceGiven(performanceRounds(computeSchedule(state.service, date)), date).limit;
+/** 그날까지 생긴 것이 확인된 성과제 일수 (일수를 모르는 마지막 회차는 뺀다) */
+export const performanceKnown = (state, date) => performanceGiven(performanceRounds(computeSchedule(state.service, date)), date).days;
+
+/** 남은 일수를 저장할 때만 하는 검사 — 저장된 기록의 불변식이 아니다(복무 날짜를 고치면 달라진다) */
+export function performanceIssues(state, performance) {
+  if (!performance || !state.service) return [];
+  const limit = performanceLimit(state, performance.asOf);
+  return performance.remaining <= limit ? [] : problem('CALC_PERFORMANCE_LIMIT', `${koreanDate(performance.asOf)}까지 생긴 성과제는 ${performanceKnown(state, performance.asOf) === limit ? '모두' : '많아야'} ${limit}일입니다. 그중 아직 쓰지 않은 일수만 넣으세요. 앞으로 생길 성과제는 앱이 더합니다.`);
+}
+
 /**
- * 성과제 몫. 기준일의 잔량 + 기준일 뒤에 생기는 회차. 기준을 넣지 않았으면 가장 최근 회차가 생긴 날로 어림한다
- * (그 전 회차는 앱을 쓰기 전에 썼는지 알 수 없으므로 넣지 않는다).
+ * 성과제 몫. 총 43일 = 이미 쓴 날 + 기준일의 잔량 + 기준일 뒤에 생기는 회차.
+ * 기준을 넣지 않았으면 가장 최근 회차가 생긴 날로 어림한다: 그 전 회차(old)는 기록된 일정이 쓴 만큼만 배정하고, 남은 몫은 기록 없이 이미 쓴 것으로 본다.
  */
 function performanceUnits(state, schedule, today) {
-  const { discharge, performances, lastPartial } = schedule;
-  const rounds = performances.map((p) => ({ date: p.date, days: Math.min(p.days, inclusiveDays(p.date, discharge)) }));
+  const { discharge } = schedule;
+  const all = performanceRounds(schedule);
+  const { rounds, last } = all;
   const latest = rounds.filter((r) => r.date <= today).at(-1) ?? null;
   const set = state.calculator.performance;
-  const base = set ?? (latest ? { asOf: latest.date, remaining: latest.days } : { asOf: today, remaining: 0 });
-  const unit = (id, from, days, sourceDate) => ({ id, origin: 'performance', source: 'performance', label: CALC_SOURCE_LABELS.performance, from, to: discharge, used: 0, planned: 0, free: days, sourceDate });
+  const given = set && performanceGiven(all, set.asOf);
+  const base = set ? { asOf: set.asOf, remaining: Math.min(set.remaining, given.limit) } : latest ? { asOf: latest.date, remaining: latest.days } : { asOf: today, remaining: 0 };
+  const unit = (id, from, days, sourceDate, old = false) => ({ id, origin: 'performance', source: 'performance', label: CALC_SOURCE_LABELS.performance, from, to: discharge, used: 0, planned: 0, ahead: 0, late: 0, unlinked: 0, free: days, sourceDate, old });
   const later = rounds.filter((r) => r.date > base.asOf);
-  const cut = performances.reduce((n, p, i) => n + (p.date > base.asOf || (!set && p.date === base.asOf) ? p.days - rounds[i].days : 0), 0);
-  const units = [unit('base', base.asOf, base.remaining, set ? null : latest?.date ?? null), ...later.map((r) => unit(`round-${r.date}`, r.date, r.days, r.date))];
+  const cut = rounds.reduce((n, r) => n + (r.date > base.asOf || (!set && r.date === base.asOf) ? r.cut : 0), 0);
+  const old = set ? [] : rounds.filter((r) => r.date < base.asOf);
+  const units = [...old.map((r) => unit(`round-${r.date}`, r.date, r.days, r.date, true)), unit('base', base.asOf, base.remaining, set ? null : latest?.date ?? null), ...later.map((r) => unit(`round-${r.date}`, r.date, r.days, r.date))];
   // 마지막 덜 찬 회차가 이미 시작된 뒤에 넣은 기준 잔량에는 그 몫도 들어 있다 — 다시 더하지 않는다
-  const partialLater = lastPartial !== null && lastPartial.start > base.asOf;
-  if (partialLater && lastPartial.days) units.push(unit('last', lastPartial.start, Math.min(lastPartial.days, inclusiveDays(lastPartial.start, discharge)), lastPartial.end));
-  const info = { ...base, cut, estimated: !set && latest !== null, rounds: later.length, roundDays: later.reduce((n, r) => n + r.days, 0), partial: partialLater ? lastPartial.days && units.at(-1).free : 0 };
+  const partialLater = last !== null && (!set || last.start > base.asOf);
+  if (partialLater && last.days) units.push(unit('last', last.start, last.days, last.end));
+  const info = { ...base, cut, estimated: !set && latest !== null, rounds: later.length, roundDays: later.reduce((n, r) => n + r.days, 0), partial: partialLater ? last.days : 0,
+    before: set ? Math.max(0, given.days - base.remaining) : 0, excess: set ? set.remaining - base.remaining : 0, limit: given?.limit ?? 0, known: given?.days ?? 0 };
   return { units, info };
 }
 
-/** 실제 성과제 일정을 하루씩, 다녀온 일정부터 뺀다(공급을 넘겨도 다녀온 날이 '사용'에서 빠지지 않는다). byLink면 회차가 연결된 일정이 (그 날 이미 생긴) 그 회차를 먼저 쓴다. 나머지는 계획 배정과 같이 그 날까지 생긴 몫 중 늦게 생긴 것부터, 없으면 다음에 생길 몫을 당겨 쓴 것으로 본다. @returns 공급보다 더 쓴 날 수 */
-function takeRealPerformance(trips, units, asOf, byLink) {
-  const days = trips.filter(isActiveTrip).flatMap((t) => t.segments.filter((s) => s.kind === 'performance' && s.end >= asOf)
-    .flatMap((s) => { const start = max(s.start, asOf); return Array.from({ length: inclusiveDays(start, s.end) }, (_, i) => ({ date: addDays(start, i), key: t.status === 'completed' ? 'used' : 'planned', link: byLink ? t.performanceSource : null })); }));
+/**
+ * 실제 성과제 일정을 하루씩 뺀다. 어제까지의 날을 오늘·앞으로의 날보다 먼저(오늘 일정이나 계획을 넣어도 오늘 아침의 잔량이 달라지지 않는다), 그 안에서는 다녀온 일정부터(공급을 넘겨도 '사용'에서 빠지지 않는다).
+ * 회차가 연결된 일정은 (그 날 이미 생긴) 그 회차를 먼저 쓴다. byLink가 false면 지난 회차(old) 연결만 지킨다 — 계획은 그 몫을 쓸 수 없어 지켜도 모자라지 않고, 풀면 남겨 둔 날이 사라진다.
+ * 나머지는 계획 배정과 같이 그 날까지 생긴 몫 중 늦게 생긴 것부터, 없으면 다음에 생길 몫을 당겨 쓴 것으로 본다.
+ * 어림할 때의 지난 회차(old)는 다녀온 날과 그 회차를 직접 이은 계획만 쓴다 — 앞으로 갈 계획은 지난 회차가 남아 있다는 근거가 아니다. @returns 공급보다 더 쓴 날 수
+ */
+function takeRealPerformance(trips, units, from, today, byLink) {
+  const days = trips.filter(isActiveTrip).flatMap((t) => t.segments.filter((s) => s.kind === 'performance' && s.end >= from)
+    .flatMap((s) => { const start = max(s.start, from); return Array.from({ length: inclusiveDays(start, s.end) }, (_, i) => ({ date: addDays(start, i), key: t.status === 'completed' ? 'used' : 'planned', source: t.performanceSource })); }))
+    .map((d) => ({ ...d, ahead: d.key === 'planned' && d.date >= today, link: byLink || units.some((u) => u.old && u.sourceDate === d.source) ? d.source : null }));
   let over = 0;
-  for (const { date, key, link } of days.sort((a, b) => (a.key === 'planned') - (b.key === 'planned') || (a.link === null) - (b.link === null) || (a.date < b.date ? -1 : 1))) {
-    const u = (link && units.find((x) => x.free > 0 && x.from <= date && x.sourceDate === link)) ?? units.findLast((x) => x.free > 0 && x.from <= date) ?? units.find((x) => x.free > 0);
-    if (u) { u.free -= 1; u[key] += 1; } else over += 1;
+  for (const { date, key, link, source, ahead } of days.sort((a, b) => (a.date >= today) - (b.date >= today) || (a.key === 'planned') - (b.key === 'planned') || (a.link === null) - (b.link === null) || (a.date < b.date ? -1 : 1))) {
+    const usable = (x) => x.free > 0 && !(x.old && ahead);
+    const u = (link && units.find((x) => x.free > 0 && x.from <= date && x.sourceDate === link)) ?? units.findLast((x) => usable(x) && x.from <= date) ?? units.find(usable);
+    if (u) { u.free -= 1; u[key] += 1; if (ahead) u.ahead += 1; if (key === 'used' && date >= today) u.late += 1; if (source === null && !ahead) u.unlinked += 1; } else over += 1;
   }
   return over;
+}
+
+/**
+ * 기준일 전에 이미 쓴 날을 사용으로 센다. before: 앞서 쓴 날, carry: 지난 회차에서 앞으로 갈 계획에 남겨 둔 날, unrecorded: 앞서 쓴 날 중 일정 기록이 없는 날,
+ * conflict: 다녀온 기록이 넣은 잔량보다 많은 날(기록과 입력 중 하나가 틀렸다). @returns 기준 잔량 밖의 사용 일수
+ */
+function settlePastPerformance(state, units, info) {
+  if (state.calculator.performance) {
+    const recorded = (trips) => trips.flatMap((t) => t.segments).filter((s) => s.kind === 'performance' && s.start < info.asOf)
+      .reduce((n, s) => n + inclusiveDays(s.start, min(s.end, addDays(info.asOf, -1))), 0);
+    // 마지막 회차 일수를 모르면 다녀온 기록이 확인된 일수를 넘어도 그 회차를 쓴 것일 수 있다 — 생길 수 있는 최대를 넘을 때만 맞지 않는 것으로 본다
+    const done = recorded(state.trips.filter((t) => t.status === 'completed'));
+    const room = info.limit - info.remaining;
+    info.before = Math.max(info.before, Math.min(done, room));
+    info.unrecorded = Math.max(0, info.before - recorded(state.trips.filter(isActiveTrip)));
+    info.conflict = Math.max(0, done - room);
+    info.carry = 0;
+    return info.before;
+  }
+  let left = 0;
+  for (const u of units) if (u.old) { left += u.free; u.free = 0; }
+  info.unrecorded = left;
+  info.carry = units.reduce((n, u) => n + (u.old ? u.ahead : 0), 0);
+  info.before = left + units.reduce((n, u) => n + (u.old ? u.used + u.planned - u.ahead : 0), 0);
+  info.conflict = 0;
+  return left;
 }
 
 const ORIGIN_ORDER = { grant: 0, performance: 0, promotion: 1, expected: 2 };
@@ -102,7 +167,7 @@ const overlapsTrip = (state, start, end) => state.trips.some((t) => isActiveTrip
  */
 export function calculate(state, today, plans = state.calculator.plans, { include = null } = {}) {
   if (!state.service) return null;
-  // 옮긴 일정은 저장된 회차를 그대로 쓰게 해야 남은 계획의 배정이 바뀌지 않는다. 그래서 모자라면 연결은 표시일 뿐이므로 풀고 다시 배정한다.
+  // 옮긴 일정은 저장된 회차를 그대로 쓰게 해야 남은 계획의 배정이 바뀌지 않는다. 그래서 모자라면 연결은 표시일 뿐이므로 (지난 회차 연결만 두고) 풀고 다시 배정한다.
   const linked = assign(state, today, plans, include, true);
   if (!linked.short && !linked.pools.performance.over) return linked;
   const free = assign(state, today, plans, include, false);
@@ -113,11 +178,14 @@ function assign(state, today, plans, include, byLink) {
   const schedule = computeSchedule(state.service, today);
   const { discharge } = schedule;
   const { units: perfUnits, info } = performanceUnits(state, schedule, today);
-  const over = takeRealPerformance(state.trips, perfUnits, info.asOf, byLink);
-  // now: 오늘까지 생긴 것 중 남은 성과제 — 앞으로 갈 실제 일정은 아직 쓰지 않은 것이므로 더한다. 전역한 뒤에는 남은 휴가를 쓸 수 없다
+  const over = takeRealPerformance(state.trips, perfUnits, state.calculator.performance ? info.asOf : FIRST_DAY, today, byLink);
+  const past = settlePastPerformance(state, perfUnits, info);
+  // now: 오늘까지 생긴 것 중 남은 성과제 — 앞으로 갈 실제 일정은 아직 쓰지 않은 것이므로 더한다(이미 지난 계획은 빼고). 전역한 뒤에는 남은 휴가를 쓸 수 없다
   const discharged = today > discharge && include === null;
   if (discharged) for (const u of perfUnits) u.free = 0;
-  info.now = today > discharge ? 0 : perfUnits.reduce((n, u) => n + (u.from <= today ? u.free + u.planned : 0), 0);
+  info.now = today > discharge ? 0 : perfUnits.reduce((n, u) => n + (u.from <= today ? u.free + u.ahead : 0), 0);
+  // morning: 오늘 아침 기준의 같은 숫자 — 오늘 다녀온 것으로 표시한 날을 더한다. 직접 넣는 잔량과 기준이 같다
+  info.morning = today > discharge ? 0 : info.now + perfUnits.reduce((n, u) => n + (u.from <= today ? u.late : 0), 0);
   const promo = planPromotionGrants(state, state.service, { today, newId: (p) => `${p}-calc` }).rows;
   const usable = (u) => ({ ...u, used: 0, planned: 0, free: u.from <= discharge && !discharged ? u.free : 0 });
   const units = [
@@ -148,7 +216,7 @@ function assign(state, today, plans, include, byLink) {
 
   const sum = (source, key) => units.reduce((n, u) => n + (u.source === source ? u[key] : 0), 0);
   const pools = Object.fromEntries(CALC_SOURCES.map((source) => {
-    const p = { used: sum(source, 'used'), planned: sum(source, 'planned'), inPlans: inPlans[source], free: sum(source, 'free'), over: source === 'performance' ? over : 0 };
+    const p = { used: sum(source, 'used') + (source === 'performance' ? past : 0), planned: sum(source, 'planned'), inPlans: inPlans[source], free: sum(source, 'free'), over: source === 'performance' ? over : 0 };
     return [source, { ...p, total: p.used + p.planned + p.inPlans + p.free }];
   }));
   const all = (key) => CALC_SOURCES.reduce((n, s) => n + pools[s][key], 0);
@@ -157,7 +225,15 @@ function assign(state, today, plans, include, byLink) {
     total: all('total'), used: all('used'), planned: all('planned'), inPlans: all('inPlans'), free: all('free'), short: missed.length,
     missing: promo.filter((r) => r.action === 'past').map(({ kind, rank }) => ({ kind, rank })),
     daysLeft: today <= discharge ? inclusiveDays(today, discharge) : 0,
+    openDays: openDays(state, rows, today, discharge),
   };
+}
+
+/** 오늘부터 전역일까지 실제 일정도 계산기 계획도 없는 날 수 */
+function openDays(state, rows, today, discharge) {
+  if (today > discharge) return 0;
+  const ranges = [...state.trips.filter(isActiveTrip).flatMap((t) => t.segments), ...rows.filter((r) => !r.excluded)];
+  return ranges.reduce((n, { start, end }) => (end < today || start > discharge ? n : n - inclusiveDays(max(start, today), min(end, discharge))), inclusiveDays(today, discharge));
 }
 
 const replacePlan = (state, plan) => [...state.calculator.plans.filter((p) => p.id !== plan.id), plan];
@@ -170,7 +246,11 @@ function permutations(list) {
  * 종류별 일수가 정해졌을 때 이어 붙일 순서. 다른 계획까지 모두 넣고 전체 모자람 → 이 계획의 모자람이 적은 순서를 고르고,
  * 같으면 성과제 → 포상 → 정기 순. 이미 저장한 다른 계획의 순서는 바꾸지 않는다.
  */
-export function bestParts(state, today, { id, start, counts }) {
+export function bestParts(state, today, span) {
+  return bestOrder(state, today, span)?.parts ?? [];
+}
+
+function bestOrder(state, today, { id, start, counts }) {
   let best = null;
   for (const order of permutations(CALC_SOURCES.filter((s) => counts[s] > 0))) {
     const parts = order.map((source) => ({ source, days: counts[source] }));
@@ -179,7 +259,7 @@ export function bestParts(state, today, { id, start, counts }) {
     const own = c.plans.find((p) => p.plan === plan).short.reduce((n, s) => n + s.days, 0);
     if (!best || c.short < best.total || (c.short === best.total && own < best.own)) best = { parts, total: c.short, own };
   }
-  return best?.parts ?? [];
+  return best;
 }
 
 /** 전체 모자람을 늘리지 않고 그 기간에 종류별로 며칠까지 넣을 수 있는지. 다른 계획이 다른 몫으로 옮겨 갈 수 있으면 그만큼도 센다. */
@@ -194,18 +274,39 @@ export function spanCapacity(state, today, { id, start, end }) {
   }));
 }
 
-/** 날짜를 고른 직후의 종류별 일수: 성과제(한 회차 분까지) → 정기 → 포상·위로, 그래도 모자라면 정기에 둔다 */
+/**
+ * 날짜를 고른 직후의 종류별 일수: 성과제(한 회차 분까지) → 정기 → 포상·위로, 그래도 모자라면 정기에 둔다.
+ * 한 종류는 이어서만 쓸 수 있어 가능 일수를 더해도 모자랄 수 있다 — 며칠을 다른 종류로 바꿔 모자람이 가장 많이 주는 쪽으로 바꾼다.
+ */
 export function defaultSplit(state, today, span) {
   const can = spanCapacity(state, today, span);
+  const round = PERFORMANCE_DAYS[state.service.performanceCycleWeeks];
   let left = inclusiveDays(span.start, span.end);
   const take = (n) => { const k = Math.min(left, n); left -= k; return k; };
-  const performance = take(Math.min(can.performance, PERFORMANCE_DAYS[state.service.performanceCycleWeeks]));
+  const performance = take(Math.min(can.performance, round));
   const regular = take(can.regular);
   const other = take(can.other);
-  return { performance, regular: regular + left, other };
+  let counts = { performance, regular: regular + left, other };
+  let { total } = bestOrder(state, today, { ...span, counts });
+  // 어떻게 나눠도 이보다 줄지 않는 모자람 — 닿으면 더 찾지 않는다
+  const room = { ...can, performance: Math.min(can.performance, round) };
+  const others = calculate(state, today, state.calculator.plans.filter((p) => p.id !== span.id)).short;
+  const floor = others + Math.max(0, inclusiveDays(span.start, span.end) - room.performance - room.regular - room.other);
+  for (let better = counts; total > floor && better;) {
+    better = null;
+    for (const from of CALC_SOURCES) for (const to of CALC_SOURCES) {
+      if (from === to) continue;
+      for (let k = 1; k <= Math.min(counts[from], room[to] - counts[to]) && total > floor; k += 1) {
+        const next = { ...counts, [from]: counts[from] - k, [to]: counts[to] + k };
+        const r = bestOrder(state, today, { ...span, counts: next });
+        if (r.total < total) { better = next; total = r.total; }
+      }
+    }
+    counts = better ?? counts;
+  }
+  return counts;
 }
 
-const problem = (code, message) => [{ code, message, severity: 'error' }];
 /** 계획을 편집해 저장할 때만 하는 검사 (저장된 기록의 불변식이 아니다) */
 export function planEditIssues(state, plan, today) {
   if (!state.service) return problem('CALC_NO_SERVICE', '복무 정보가 없어 계산할 수 없습니다. 입대일을 먼저 입력해 주세요.');
@@ -225,7 +326,7 @@ export function receiveExpected(calc, id, days) {
 /**
  * 옮긴 일정이 어느 성과제 회차인지. 배정된 회차에 자리가 있으면 그 회차, 이미 다른 일정이 그 회차로 저장돼 찼으면
  * 자리가 남은 가장 늦은 회차로 잇는다(차감은 일수로만 하므로 옮기는 순서에 따라 배정 회차가 서로 바뀔 수 있다).
- * 여러 회차에 걸치거나 모자라거나 자리가 없으면 null.
+ * 여러 회차에 걸치거나 모자라거나 자리가 없으면 null. 회차를 잇지 않은 지난 일정이 이미 쓴 자리는 남은 자리가 아니다.
  */
 function performanceSourceFor(state, calc, row) {
   const days = row.days.filter((d) => d.source === 'performance');
@@ -234,8 +335,8 @@ function performanceSourceFor(state, calc, row) {
   const inPlan = (u, rows) => rows.reduce((n, r) => n + r.days.filter((d) => d.unit === u).length, 0);
   const linked = (date) => state.trips.filter((t) => isActiveTrip(t) && t.performanceSource === date)
     .reduce((n, t) => n + t.segments.reduce((k, s) => k + (s.kind === 'performance' ? inclusiveDays(s.start, s.end) : 0), 0), 0);
-  const rounds = calc.units.filter((u) => u.source === 'performance' && u.sourceDate && u.from <= days[0].date)
-    .map((u) => ({ u, room: u.used + u.planned + u.free + inPlan(u, calc.plans) - linked(u.sourceDate) - days.length }));
+  const rounds = calc.units.filter((u) => u.source === 'performance' && u.sourceDate && !u.old && u.from <= days[0].date)
+    .map((u) => ({ u, room: u.used + u.planned - u.unlinked + u.free + inPlan(u, calc.plans) - linked(u.sourceDate) - days.length }));
   const others = calc.plans.filter((r) => r !== row);
   const pick = rounds.find((r) => r.u === first && r.room >= 0)
     ?? rounds.findLast((r) => r.room - inPlan(r.u, others) >= 0);
@@ -282,7 +383,7 @@ export function transferPreview(state, planId, today, makeId = unusedId(state)) 
   }
   const reasons = [];
   if (planEnd(plan) > discharge) reasons.push('전역일을 넘는 계획입니다. 날짜를 고친 뒤 옮길 수 있습니다.');
-  if (missing.other) reasons.push(`포상·위로 등 ${missing.other}일은 아직 내 휴가에 없습니다. 실제로 받아 내 휴가에 넣은 뒤 옮길 수 있습니다.`);
+  if (missing.other) reasons.push(`포상·위로 등 ${missing.other}일은 이 날짜에 쓸 수 있는 보유 휴가에 없습니다. 아직 받지 않았으면 받아서 내 휴가에 넣고, 이미 넣었으면 다른 일정에 썼는지와 사용 기간을 확인해 주세요.`);
   if (missing.regular) reasons.push(`정기휴가 ${missing.regular}일은 이 날짜에 쓸 수 있는 보유 휴가에 없습니다. 내 휴가의 일수와 사용 시작일을 확인해 주세요.`);
   const issues = [];
   let trip = null;
@@ -294,8 +395,9 @@ export function transferPreview(state, planId, today, makeId = unusedId(state)) 
       performanceSource: performanceSourceFor(state, mine, row), plan: null,
     };
     issues.push(...validateTrip(state, trip));
-    // 기준일 이전 날짜는 성과제 잔량에서 세지 않는다
-    const perfShort = perfDays.filter((d) => !d.unit && d.date >= before.performance.asOf).length;
+    // 기준일 이전 날짜는 성과제 잔량에서 세지 않는다. 다만 첫 성과제가 생기기 전이면 쓸 것이 없던 날이다
+    const first = before.schedule.performances[0]?.date ?? before.schedule.lastPartial?.start;
+    const perfShort = perfDays.filter((d) => !d.unit && (d.date >= before.performance.asOf || (first && d.date < first))).length;
     const nextRound = row.short.find((s) => s.source === 'performance' && s.from)?.from;
     if (perfShort) issues.push({ code: 'CALC_PERFORMANCE_SHORT', severity: 'warning', message: `계산으로는 성과제가 ${perfShort}일 모자랍니다${nextRound ? ` (다음 성과제는 ${koreanDate(nextRound)})` : ''}. 부대에 확인한 뒤 옮기세요.` });
     const ownShort = before.plans.find((p) => p.plan === plan).short.reduce((n, s) => n + s.days, 0);

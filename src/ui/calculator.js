@@ -2,7 +2,7 @@
 import { h, fill, formatDate, formatRange, issueList, weekdayName } from './dom.js';
 import { addDays, inclusiveDays, koreanDate, monthGrid, shiftMonth, weekday } from '../domain/dates.js';
 import { CALC_SOURCES, CALC_SOURCE_LABELS, EXPECTED_KINDS, GRANT_KIND_LABELS, newId, planEnd } from '../domain/model.js';
-import { bestParts, calculate, defaultSplit, planEditIssues, planSegments, spanCapacity } from '../domain/calculator.js';
+import { bestParts, calculate, defaultSplit, performanceKnown, performanceLimit, planEditIssues, planSegments, spanCapacity } from '../domain/calculator.js';
 import { isActiveTrip } from '../domain/balances.js';
 import { LIMITS } from '../domain/validation.js';
 import { OJT_GUIDANCE } from '../domain/ojt-guidance.js';
@@ -47,7 +47,7 @@ export function renderCalculator(root, { state, today, month, modeSwitch, onEdit
   const drafts = calc.plans.filter((r) => !r.excluded).map((r) => ({ status: 'draft', segments: planSegments(r.plan).map((s) => ({ kind: KIND_OF[s.source], start: s.start, end: s.end })) }));
   fill(root, modeSwitch, title,
     h('div', { class: 'grp cols cols--calc' },
-      h('div', { class: 'grp col' }, summarySection(calc), notices(calc, { onEditPerformance, onEditService, onAddGrant })),
+      h('div', { class: 'grp col' }, summarySection(calc, { onEditPerformance }), notices(calc, { onEditPerformance, onEditService, onAddGrant })),
       h('div', { class: 'grp col' }, plansSection(calc, { onOpenPlan, onNewPlan, onTransfer })),
       h('div', { class: 'grp col col--year' }, yearSection({ month, state, today, schedule: calc.schedule, plans: drafts, openHint: '이 달에 계획 넣기', onOpenMonth: onNewPlan, onYearShift, onYearToday }),
         h('p', { class: 'legend' },
@@ -58,28 +58,39 @@ export function renderCalculator(root, { state, today, month, modeSwitch, onEdit
       h('div', { class: 'grp col' }, basisSection(state, calc, today, { onEditPerformance, onEditExpected, onEditService }))));
 }
 
-function summarySection(calc) {
+function summarySection(calc, { onEditPerformance }) {
   const cell = (label, value, cls = '') => h('div', { class: `totals__item ${cls}` }, h('span', null, label), h('strong', null, `${value}일`));
   const over = calc.pools.performance.over;
+  const { unrecorded } = calc.performance;
   return h('section', { class: 'totals', 'aria-label': '휴가 계산 결과', 'data-testid': 'calc-summary' },
     h('div', { class: 'totals__item totals__item--main' }, h('span', null, '전역까지 더 쓸 수 있는 휴가'),
       h('strong', { 'data-testid': 'calc-free' }, `${calc.free}일`)),
     cell('등록·예상 휴가 합계', calc.total), cell('계산기 계획', calc.inPlans),
     calc.short ? h('p', { class: 'calc-short', role: 'status', 'data-testid': 'calc-short' }, `계산기 계획에서 ${calc.short}일이 모자랍니다`) : null,
     h('div', { class: 'calc-table-wrap' }, h('table', { class: 'calc-table' },
+      h('caption', null, '전역까지의 휴가 일수 (남음 = 계획까지 뺀 뒤)'),
       h('thead', null, h('tr', null, ['종류', '합계', '사용', '실제 계획', '계산기', '남음'].map((t) => h('th', { scope: 'col' }, t)))),
       h('tbody', null, ROWS.map((s) => { const p = calc.pools[s]; return h('tr', { 'data-source': s }, h('th', { scope: 'row' }, SHORT_LABELS[s]), [p.total, p.used, p.planned, p.inPlans].map((n) => h('td', null, String(n))), h('td', { class: 'is-free' }, String(p.free))); })))),
-    h('p', { class: 'muted small totals__note' }, '앱에 넣기 전에 이미 쓴 휴가는 합계에 없습니다.',
+    h('p', { class: 'muted small totals__note' }, '정기·포상은 앱에 넣기 전에 쓴 날이 합계에 없습니다.',
+      unrecorded ? ` 성과제 사용에는 일정 기록이 없는 ${unrecorded}일이 들어 있습니다.` : '',
       over ? ` 실제 성과제 일정이 계산보다 ${over}일 많습니다.` : '',
-      calc.free > calc.daysLeft ? ` 전역까지 ${calc.daysLeft}일 남아 휴가를 다 쓸 수 없습니다.` : ''));
+      calc.free > calc.openDays ? ` 전역까지 비어 있는 날이 ${calc.openDays}일이라 남은 휴가를 다 쓸 수 없습니다.` : ''),
+    // 표의 남음(전역까지)과 헷갈리지 않게 오늘 쓸 수 있는 일수를 따로 보인다. 어림 안내가 뜨면 거기에 같은 숫자와 단추가 있다
+    calc.daysLeft && !needsEstimate(calc.performance) ? h('div', { class: 'calc-now', 'data-testid': 'calc-now' }, h('p', { class: 'small' }, '이 중 오늘 쓸 수 있는 성과제 ', h('b', null, `${calc.performance.now}일`)),
+      h('button', { type: 'button', class: 'btn btn--ghost btn--small', 'aria-label': '오늘 쓸 수 있는 성과제 고치기', onClick: onEditPerformance }, '고치기')) : null);
 }
+
+/** 어림을 확인받을 것이 있는지 — 지난 성과제가 모두 일정 기록으로 설명되면 묻지 않는다 */
+const needsEstimate = (p) => p.estimated && (p.unrecorded > 0 || p.now > 0);
 
 function notices(calc, { onEditPerformance, onEditService, onAddGrant }) {
   const item = (testId, text, label, onClick) => h('div', { class: 'calc-notice', 'data-testid': testId }, h('p', { class: 'small' }, text), h('button', { type: 'button', class: 'btn btn--ghost btn--small', onClick }, label));
   const p = calc.performance;
   const list = [
     calc.daysLeft === 0 ? h('p', { class: 'notice' }, '전역일이 지났습니다. 날짜가 다르면 복무 정보를 고쳐 주세요.') : null,
-    p.estimated ? item('calc-perf-estimate', `지금 쓸 수 있는 성과제를 ${p.now}일로 어림했습니다. 실제와 다르면 고쳐 주세요.`, '일수 입력', onEditPerformance) : null,
+    needsEstimate(p) ? item('calc-perf-estimate', `지금 쓸 수 있는 성과제를 ${p.now}일로 어림했습니다.${p.unrecorded ? ` 지난 성과제 중 일정 기록이 없는 ${p.unrecorded}일은 이미 쓴 것으로 셌습니다.` : ''} 실제와 다르면 고쳐 주세요.`, '일수 입력', onEditPerformance) : null,
+    p.excess ? item('calc-perf-excess', `남은 성과제를 ${p.remaining + p.excess}일로 넣었지만 ${koreanDate(p.asOf)}까지 생긴 성과제가 ${p.known === p.limit ? '' : '많아야 '}${p.remaining}일이라 ${p.remaining}일로 계산했습니다.`, '일수 고치기', onEditPerformance) : null,
+    p.conflict ? item('calc-perf-conflict', `다녀온 것으로 기록한 성과제가 넣은 남은 일수와 ${p.conflict}일 맞지 않습니다. 남은 일수나 일정 기록 중 하나를 고쳐 주세요.`, '일수 고치기', onEditPerformance) : null,
     p.partial === null ? item('calc-partial', '전역 직전 마지막 성과제는 일수를 몰라 뺐습니다. 부대에 확인해 복무 정보에 넣으면 더합니다.', '복무 정보', onEditService) : null,
     p.cut ? h('p', { class: 'notice', 'data-testid': 'calc-cut' }, `전역일에 걸려 쓸 수 없는 성과제 ${p.cut}일은 뺐습니다. 전역일을 확인해 주세요.`) : null,
     ...calc.missing.map((m) => item('calc-missing', `${m.rank} 정기휴가가 내 휴가에 없습니다. 남은 일수가 있으면 넣어 주세요.`, `${m.rank} 휴가 추가`, () => onAddGrant(m.kind))),
@@ -114,10 +125,11 @@ function basisSection(state, calc, today, { onEditPerformance, onEditExpected, o
   const regular = calc.units.filter((u) => u.source === 'regular' && (u.free || u.used || u.planned || calc.plans.some((r) => r.days.some((d) => d.unit === u))));
   const others = calc.units.filter((u) => u.source === 'other' && u.origin === 'grant');
   const sumOf = (list) => list.reduce((n, u) => n + u.used + u.planned + u.free + calc.plans.reduce((k, r) => k + r.days.filter((d) => d.unit === u).length, 0), 0);
+  const basis = p.before + p.carry + p.remaining + p.roundDays + (p.partial ?? 0);
   return h('section', { 'aria-labelledby': 'calc-basis-title' }, h('h2', { id: 'calc-basis-title', class: 'section-title' }, '계산에 넣은 휴가'),
     h('ul', { class: 'calc-basis' },
       row('정기', regular.length ? regular.map((u) => `${u.label} ${sumOf([u])}일${u.from > today ? ` (${plainDot(u.from)}부터)` : ''}`).join(' · ') : '없음'),
-      row(`성과제${p.estimated ? ' (어림)' : ''}`, `${plainDot(p.asOf)} 기준 ${p.remaining}일 + 그 뒤 ${p.rounds}회 ${p.roundDays}일${p.partial ? ` + 마지막 ${p.partial}일` : ''}`, btn('고치기', '지금 쓸 수 있는 성과제 고치기', 'calc-edit-perf', onEditPerformance)),
+      row(`성과제${p.estimated ? ' (어림)' : ''}`, `${p.before ? `앞서 쓴 ${p.before}일 + ` : ''}${p.carry ? `지난 회차에서 남겨 둔 ${p.carry}일 + ` : ''}${plainDot(p.asOf)} 기준 ${p.remaining}일 + 그 뒤 ${p.rounds}회 ${p.roundDays}일${p.partial ? ` + 마지막 ${p.partial}일` : ''} = ${basis}일${basis > calc.pools.performance.total && !calc.daysLeft ? ` (쓰지 않고 전역해 사라진 ${basis - calc.pools.performance.total}일 포함)` : ''}`, btn('고치기', '지금 쓸 수 있는 성과제 고치기', 'calc-edit-perf', onEditPerformance)),
       row('받은 포상·위로 등', `${sumOf(others)}일 (내 휴가에 있는 것)`),
       state.calculator.expected.map((e) => row(`예상 ${GRANT_KIND_LABELS[e.kind]} ${e.days}일`, e.from ? `${plainDot(e.from)}부터${e.from <= today ? ' · 받을 날이 됐습니다' : ''}` : '받을 날짜 미정', btn('고치기', `예상 ${GRANT_KIND_LABELS[e.kind]} ${e.days}일 고치기`, 'calc-edit-expected', () => onEditExpected(e.id))))),
     h('button', { type: 'button', class: 'btn btn--ghost btn--block', 'data-testid': 'calc-add-expected', onClick: () => onEditExpected(null) }, '예상 포상·위로 추가'),
@@ -263,16 +275,27 @@ function numberForm(root, { title, body, saveLabel = '저장', testId, onSubmit,
 const toNumber = (v) => (String(v).trim() === '' ? NaN : Number(v));
 
 /** 지금 쓸 수 있는 성과제 일수 (기준일 = 오늘 아침) */
-export function renderPerformanceForm(root, { calc, today, saved, onSave, onClose }) {
+export function renderPerformanceForm(root, { state, calc, today, saved, onSave, onClose }) {
   const p = calc.performance;
+  const limit = performanceLimit(state, today);
+  const known = performanceKnown(state, today);
+  /** 넣은 값이 다녀온 기록과 맞지 않으면 저장 전에 보여 준다 */
+  const check = h('p', { class: 'small calc-plan__why', role: 'status', 'data-testid': 'calc-perf-check' });
+  const showCheck = () => {
+    const n = toNumber(value);
+    const c = Number.isInteger(n) && n >= 0 && n <= limit ? calculate({ ...state, calculator: { ...state.calculator, performance: { asOf: today, remaining: n } } }, today).performance : null;
+    check.textContent = c?.conflict ? `어제까지 다녀온 것으로 기록한 성과제가 ${c.before + c.conflict}일인데, 이대로면 ${c.before}일만 쓴 것이 됩니다. 남은 일수를 다시 확인해 주세요.` : '';
+  };
   const last = calc.schedule.lastPartial;
-  const pristine = saved ? String(saved.remaining) : '';
+  // 기준일이 지난 값은 오늘 남은 일수가 아니다. 채워 두면 그대로 저장해 그 뒤에 생긴 성과제가 쓴 것으로 바뀐다
+  const pristine = saved?.asOf === today ? String(saved.remaining) : '';
   let value = pristine;
   numberForm(root, {
     title: '지금 쓸 수 있는 성과제', testId: 'calc-save-perf', onClose,
-    body: [h('p', { class: 'small' }, `오늘(${formatDate(today)}) 아침 기준으로 아직 쓰지 않은 성과제 일수를 넣으세요. 오늘 생긴 성과제는 포함하고, 이미 다녀온 날은 뺍니다. 오늘 뒤에 생기는 성과제는 앱이 더합니다.`),
-      h('div', { class: 'field' }, h('label', { for: 'c-perf' }, '남은 성과제 일수'), h('input', { id: 'c-perf', type: 'number', inputmode: 'numeric', min: 0, max: LIMITS.amount, step: 1, value, placeholder: String(p.now), onInput: (e) => { value = e.target.value; } })),
-      saved ? h('p', { class: 'muted small' }, `지금은 ${koreanDate(saved.asOf)} 아침 ${saved.remaining}일로 넣어 두었습니다. 저장하면 기준일이 오늘로 바뀝니다.`) : null,
+    body: [h('p', { class: 'small' }, `오늘(${formatDate(today)}) 아침 기준으로 아직 쓰지 않은 성과제 일수를 넣으세요. 오늘 생긴 성과제와 오늘 쓴 날은 포함하고, 어제까지 다녀온 날은 뺍니다. 오늘 뒤에 생기는 성과제는 앱이 더합니다. ${known === limit ? `오늘까지 생긴 성과제는 모두 ${limit}일입니다.` : `오늘까지 생긴 것이 확인된 성과제는 ${known}일이고, 마지막 회차 일수는 복무 정보에 없습니다.`}`),
+      h('div', { class: 'field' }, h('label', { for: 'c-perf' }, '남은 성과제 일수'), h('input', { id: 'c-perf', type: 'number', inputmode: 'numeric', min: 0, max: limit, step: 1, value, placeholder: String(p.morning), 'aria-describedby': 'c-perf-help', onInput: (e) => { value = e.target.value; showCheck(); } }),
+        h('p', { class: 'muted small', id: 'c-perf-help' }, '앞으로 갈 일정에 잡아 둔 날은 빼지 말고 넣으세요. 예: 3일이 있고 다음 주에 2일을 쓸 예정이면 3. 잡아 둔 일정은 앱이 따로 뺍니다.')), check,
+      saved ? h('p', { class: 'muted small' }, saved.asOf === today ? `오늘 아침 ${saved.remaining}일로 넣어 두었습니다.` : `지난 입력은 ${koreanDate(saved.asOf)} 아침 ${saved.remaining}일입니다. 그 뒤 생긴 성과제와 일정을 더하고 빼면 오늘 아침 기준 ${p.morning}일입니다. 맞으면 고치지 않아도 됩니다.`) : null,
       last && last.start > today ? (p.partial ? h('p', { class: 'muted small' }, `전역 직전 마지막 성과제 ${p.partial}일은 따로 더하므로 여기에 넣지 마세요.`) : null)
         : last ? h('p', { class: 'muted small', 'data-testid': 'calc-perf-last' }, '전역 직전 마지막 성과제도 아직 쓰지 않았다면 포함해서 넣으세요.') : null],
     onSubmit: () => onSave({ asOf: today, remaining: toNumber(value) }),

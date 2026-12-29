@@ -1,20 +1,20 @@
 // 컨트롤러: 모든 변경 후보를 검증하고, 저장에 성공한 뒤에만 화면 상태를 바꾼다.
 import { seoulToday, shiftMonth } from './domain/dates.js';
 import { createEmptyState, STORAGE_KEY, RULE_VERSION, newId, MERIT_POINTS_MAX } from './domain/model.js';
-import { calculateBalances, tripGrantUsage } from './domain/balances.js';
+import { calculateBalances, tripGrantUsage, visitCounts } from './domain/balances.js';
 import { validateTrip, validateGrantChange, validateGrantDelete, validateSettings, validateCalculator } from './domain/validation.js';
 import { convertMerit } from './domain/merit.js';
 import { planPromotionGrants, promotionEntryAfterEdit, promotionGrantsAfterDelete, entryForGrant } from './domain/promotion.js';
-import { snapshotGrantKinds, hasChangedGrantKinds, resetPreparationForGrant } from './domain/preparation.js';
+import { snapshotGrantKinds, hasChangedGrantKinds, resetPreparationForGrant, resetTransportForGrant } from './domain/preparation.js';
 import { loadState, saveState, serializeBackup, parseBackup, MAX_BACKUP_BYTES } from './storage.js';
 import { h, fill } from './ui/dom.js';
 import { renderCalendar } from './ui/calendar.js';
 import { renderGrants, renderGrantForm, renderVisitForm, renderMeritForm } from './ui/grants.js';
 import { renderCalculator, grantsModeSwitch, renderCalcPlanForm, renderPerformanceForm, renderExpectedForm, renderTransferConfirm } from './ui/calculator.js';
-import { calculate, receiveExpected, transferPreview } from './domain/calculator.js';
-import { renderTripEditor } from './ui/trip-editor.js';
+import { calculate, performanceIssues, receiveExpected, transferPreview } from './domain/calculator.js';
+import { renderTripEditor, warningKey } from './ui/trip-editor.js';
 import { renderPlanSheet } from './ui/plan.js';
-import { renderSettings, renderRestoreConfirm, offlineNote } from './ui/settings.js';
+import { renderSettings, renderRestoreConfirm, offlineNote, updateNote } from './ui/settings.js';
 import { renderGuide } from './ui/guide.js';
 import { renderServiceForm, plainDot, autoGrantPlanKey } from './ui/service.js';
 import { computeSchedule, validateService, findPerformanceTrips } from './domain/service.js';
@@ -355,7 +355,9 @@ function openShareMethods(tripIds, pickedKey) {
   /** 보내기 직전 재생성. 내용이 바뀌었으면 null을 돌려주고 고르기로 되돌린다. */
   const current = () => {
     if (viewOnly()) { closeSheet({ force: true }); return null; }
-    const now = buildShare(tripIds);
+    refreshCurrentDate(); // 자정이 지나 끝난 일정은 보내지 않는다
+    const live = new Set(shareableTrips(state, today).map((t) => t.id));
+    const now = buildShare(tripIds.filter((id) => live.has(id)));
     if (now.ok && now.signature === first.signature) return now;
     closeSheet({ force: true });
     toast(now.ok ? '일정이 바뀌어 공유를 다시 시작합니다. 보낼 일정을 다시 골라 주세요.' : now.error, { error: true });
@@ -506,7 +508,7 @@ function openTrip(id) {
   const guardedSave = tripSaveGuard();
   if (!trip) { toast('다른 창에서 삭제된 일정입니다.', { error: true }); return; }
   openSheet((root) => renderTripEditor(root, {
-    state, today, trip, onRefreshDate: refreshCurrentDate, onOpenPlan: (tid) => switchSheet(() => openPlan(tid)),
+    state, today, trip, onRefreshDate: refreshCurrentDate, latestState: () => state, onOpenPlan: (tid) => switchSheet(() => openPlan(tid)),
     onSave: (c, replaceId, o) => {
       const stale = staleCheck(state.trips, replaceId, base);
       return stale ? { ok: false, error: stale } : guardedSave(c, replaceId, o);
@@ -564,7 +566,7 @@ function addTrip(date) {
   if (viewOnly()) return;
   if (!state.grants.length && date === undefined) { setView('grants'); return; }
   openSheet((root) => renderTripEditor(root, {
-    state, today, trip: null, onRefreshDate: refreshCurrentDate, startDate: date ?? selected,
+    state, today, trip: null, onRefreshDate: refreshCurrentDate, latestState: () => state, startDate: date ?? selected,
     onSave: tripSaveGuard(), onDelete: deleteTrip, onClose: () => closeSheet(), onAsk: askRule,
   }));
 }
@@ -577,7 +579,7 @@ function addPerformanceTrip(perf) {
   if (existing.length) { openTrip(existing[0].id); return; }
   if (!days) return;
   openSheet((root) => renderTripEditor(root, {
-    state, today, trip: null, onRefreshDate: refreshCurrentDate,
+    state, today, trip: null, onRefreshDate: refreshCurrentDate, latestState: () => state,
     draft: { kind: 'performance', performanceSource: sourceDate, grantId: null, start, end: addDays(start, days - 1), title: `성과제외박 ${n}회차` },
     onSave: tripSaveGuard(), onDelete: deleteTrip, onClose: () => closeSheet(), onAsk: askRule,
   }));
@@ -587,7 +589,7 @@ function saveTrip(candidate, replaceId, { confirmed }) {
   refreshCurrentDate();
   const issues = validateTrip(state, candidate, replaceId);
   if (issues.some((i) => i.severity === 'error')) return { ok: false, issues };
-  if (issues.some((i) => i.severity === 'warning') && !confirmed) {
+  if (issues.some((i) => i.severity === 'warning') && confirmed !== warningKey(issues)) {
     return { ok: false, issues, error: '확인 필요 내용을 읽고 체크한 뒤 다시 저장해 주세요.' };
   }
   const trips = replaceId ? state.trips.map((t) => (t.id === replaceId ? candidate : t)) : [...state.trips, candidate];
@@ -634,7 +636,7 @@ function openGrant(id, { initialKind, received = null } = {}) {
       const promotionGrants = hit ? { ...state.promotionGrants, [hit.kind]: promotionEntryAfterEdit(hit.entry, grant, candidate) } : state.promotionGrants;
       const unlinked = hit && hit.entry.status === 'managed' && promotionGrants[hit.kind].status === 'fixed';
       const reset = replaceId && state.grants.find(g => g.id === replaceId)?.kind !== candidate.kind
-        ? resetPreparationForGrant(state.trips, replaceId) : { trips: state.trips, resetCount: 0 };
+        ? resetPreparationForGrant(resetTransportForGrant(state.trips, replaceId), replaceId) : { trips: state.trips, resetCount: 0 };
       // 종류를 바꿔 저장했으면 다른 휴가를 넣은 것이므로 예상 줄은 그대로 둔다
       const matched = received && candidate.kind === received.kind;
       const calculator = matched ? receiveExpected(state.calculator, received.id, candidate.amount) : state.calculator;
@@ -708,11 +710,13 @@ function openCalcPerformance() {
   const base = JSON.stringify([state.service, saved]);
   const openedOn = today;
   openSheet((root) => renderPerformanceForm(root, {
-    calc: calculate(state, today), today, saved,
+    state, calc: calculate(state, today), today, saved,
     onSave: (performance) => {
       refreshCurrentDate();
       if (today !== openedOn) return { ok: false, error: '날짜가 바뀌었습니다. 닫고 다시 열어 오늘 아침 기준으로 넣어 주세요.' };
       if (JSON.stringify([state.service, state.calculator.performance]) !== base) return { ok: false, error: STALE_EDIT };
+      const issues = performanceIssues(state, performance);
+      if (issues.length) return { ok: false, issues };
       return saveCalculator({ performance }, performance ? '지금 쓸 수 있는 성과제를 저장했습니다.' : '성과제를 앱이 어림하도록 되돌렸습니다.');
     },
     onClose: () => closeSheet(),
@@ -725,7 +729,7 @@ function openCalcExpected(id) {
   const expected = id ? list().find((e) => e.id === id) : null;
   if (id && !expected) { toast('다른 창에서 삭제된 예상 휴가입니다.', { error: true }); return; }
   const base = expected ? JSON.stringify(expected) : null;
-  const guarded = (fn) => { const stale = staleCheck(list(), id, base); return stale ? { ok: false, error: stale } : fn(); };
+  const guarded = (fn) => { if (!state.service) return { ok: false, error: '복무 정보가 없어 계산기에 저장할 수 없습니다. 입대일을 먼저 입력해 주세요.' }; const stale = staleCheck(list(), id, base); return stale ? { ok: false, error: stale } : fn(); };
   openSheet((root) => renderExpectedForm(root, {
     expected,
     onSave: (next) => guarded(() => saveCalculator({ expected: id ? list().map((e) => (e.id === id ? next : e)) : [...list(), next] }, '예상 휴가를 저장했습니다.')),
@@ -770,14 +774,18 @@ function setGrantsMode(next) {
 
 function openVisits() {
   if (viewOnly()) return;
+  const visits = () => JSON.stringify([state.settings.visitBaselineCount, state.settings.visitBaselineAsOf]);
+  const base = visits();
   openSheet((root) => renderVisitForm(root, {
     settings: state.settings,
     onSave: (partial) => {
+      if (visits() !== base) return { ok: false, error: STALE_EDIT };
       // 시트는 면회외출 두 값만 돌려준다. 공유 번호·보기 전용 같은 나머지 설정은 그대로 둔다.
       const settings = { ...state.settings, ...partial };
       const issues = validateSettings(state, settings);
       if (issues.some((i) => i.severity === 'error')) return { ok: false, issues };
-      const r = commit({ ...state, settings }, '면회외출 시작 횟수를 저장했습니다.');
+      const { total, limit } = visitCounts({ ...state, settings });
+      const r = commit({ ...state, settings }, `면회외출 시작 횟수를 저장했습니다.${total > limit ? ` 합계 ${total}회로 복무 중 총 ${limit}회를 넘습니다.` : ''}`);
       if (r.ok) closeSheet({ force: true });
       return r;
     },
@@ -944,7 +952,7 @@ async function readBackupFile(file) {
   return parseBackup(text);
 }
 
-async function importFile(file, { current: given, recovering = false } = {}) {
+async function importFile(file, { recovering = false } = {}) {
   const serial = sheetSerial;
   const r = await readBackupFile(file);
   // 파일을 읽는 사이 다른 시트(일정 편집 등)를 열었거나 닫았다면, 그 화면(작성 중일 수 있음)을 복원 확인창으로 덮지 않는다
@@ -962,7 +970,8 @@ async function importFile(file, { current: given, recovering = false } = {}) {
   // 확인 화면은 지금 기록을 보여 주고 덮어써도 되는지 묻는다. 보여 주는 기록·'지금 기록 백업 받기'·충돌 검사 기준을
   // 모두 파일을 다 읽은 지금 시점으로 맞춘다(파일을 읽는 사이 다른 창이 바꾼 기록이 빠지지 않게).
   // 확인 화면을 연 뒤 다른 창이 기록을 바꾸면(reloadFromStorage가 lastRaw를 바꾼다) 사용자가 본 적 없는 기록을 지우지 않도록 멈춘다.
-  const current = given === undefined ? state : given;
+  // 복구 화면에서 시작했어도(state가 null) 그사이 다른 창이 정상 기록을 되살렸으면 그 기록과 비교한다.
+  const current = state;
   const shownRaw = lastRaw;
   openSheet((root) => renderRestoreConfirm(root, {
     current: current ?? createEmptyState(today), incoming: r.state, fromVersion: r.fromVersion, issues: r.issues, exportedAt: r.exportedAt,
@@ -1004,10 +1013,14 @@ function installInfo() {
   };
 }
 
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (view === 'settings' && state) render(); });
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (view === 'settings' && state && !main.querySelector('[data-testid^="received-nickname-"]')) render(); });
+
+/** 새로고침하면 사라질 입력이 있는지 — 열린 시트, 설정에서 고치던 별명 */
+const hasUnsavedInput = () => (isOpen(sheet) && sheetHandle?.isDirty())
+  || [...main.querySelectorAll('[data-testid^="received-nickname-"]')].some((i) => i.value !== i.defaultValue);
 
 function applyUpdate() {
-  if (isOpen(sheet) && sheetHandle?.isDirty()) {
+  if (hasUnsavedInput()) {
     toast('작성 중인 내용을 저장하거나 닫은 뒤 새 버전을 적용해 주세요.', { error: true });
     return;
   }
@@ -1025,7 +1038,8 @@ function showUpdate(worker) {
     h('span', null, controllerChanged ? '새 버전이 적용되었습니다.' : '새 버전이 있습니다.'),
     h('button', { type: 'button', class: 'btn btn--small btn--on-dark', 'data-testid': 'apply-update', onClick: applyUpdate }, controllerChanged ? '새로고침' : '새로고침해 적용'));
   banner.hidden = false;
-  if (view === 'settings' && state) render();
+  // 설정 화면은 안내만 끼워 넣는다 — 전체를 다시 그리면 입력 중이던 별명이 사라진다
+  if (view === 'settings' && state && !main.querySelector('[data-testid="update-note"]')) main.querySelector('.view-title')?.after(updateNote(applyUpdate));
 }
 
 function setOffline(next) {
@@ -1057,7 +1071,9 @@ function registerServiceWorker() {
   let hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     // 사용자가 '적용'을 누른 경우에만 다시 불러온다. 입력 중 강제 새로고침 없음.
-    if (updateRequested) { location.reload(); return; }
+    // '적용'을 누른 뒤 새로 쓰기 시작한 내용이 있으면 다시 불러오지 않고 배너로 알린다
+    if (updateRequested && !hasUnsavedInput()) { location.reload(); return; }
+    updateRequested = false;
     if (!hadController) { hadController = true; return; }
     // 다른 창이 새 버전을 적용했다: 이 창은 옛 코드 그대로이니 새로고침을 안내한다
     controllerChanged = true;
@@ -1231,7 +1247,7 @@ function renderRecovery(result) {
   state = null;
   lastRaw = result.raw;
   const fileInput = h('input', { type: 'file', id: 'recover-file', accept: 'application/json,.json', class: 'sr-only',
-    onChange: (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(f, { current: null, recovering: true }); } });
+    onChange: (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(f, { recovering: true }); } });
   let understood = false;
   const fresh = h('button', { type: 'button', class: 'btn btn--danger', disabled: true, onClick: () => {
     const r = commit(createEmptyState(today), '새 기록으로 시작했습니다.');

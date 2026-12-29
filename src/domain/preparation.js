@@ -64,6 +64,12 @@ export function hasChangedGrantKinds(trip, baseline, latestGrants) {
   return trip.segments.some(s => s.kind === 'leave'
     && (!baseline.has(s.grantId) || !latest.has(s.grantId) || baseline.get(s.grantId) !== latest.get(s.grantId)));
 }
+/** 휴가 종류가 바뀌면 그 휴가를 쓰는 일정의 후급 확인도 다시 해야 한다. 발급 기록과 메모는 그대로 둔다. */
+export function resetTransportForGrant(trips, grantId) {
+  return trips.map((t) => (t.transport.assessment !== 'unknown' && t.segments.some((s) => s.kind === 'leave' && s.grantId === grantId)
+    ? { ...t, transport: { ...t.transport, assessment: 'unknown' } } : t));
+}
+
 export function resetPreparationForGrant(trips, grantId) {
   let resetCount = 0;
   const next = trips.map(t => {
